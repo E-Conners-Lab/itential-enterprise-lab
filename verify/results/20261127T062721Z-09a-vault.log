@@ -1,0 +1,46 @@
+# test-09a-vault 20261127T062721Z
+the administrator token could not be renewed (expired or revoked): make vault-login (in your own terminal)
+PASS  S8.2a Vault answers at vault.lab.internal over the lab CA and is unsealed
+      sys/health 200: initialized=True sealed=False version=2.0.4
+PASS  S8.2g the service name resolves to the VIP versions.yaml gives it
+      vault.lab.internal -> 10.100.0.41 (want 10.100.0.41)
+PASS  S8.2b a read of lab/devices/automation with no token is refused
+      read of lab/data/devices/automation with no token -> 403
+FAIL  S8.2c each reader's policy reads only its own paths (Gateway: devices yes; Platform: devices no, NetBox yes)
+      TypeError: 'NoneType' object is not subscriptable
+FAIL  S8.2e each AppRole is bound to its own hosts (iap-01/02, iag-01): a valid secret ID from this machine is refused
+      TypeError: 'NoneType' object is not subscriptable
+FAIL  S13.2a lab/aws/vpn-psk: the Gateway reads, the Platform cannot; the PSK writer's credentials are in Vault (writer policy: make vault-config on iag-01)
+      TypeError: 'NoneType' object is not subscriptable
+PASS  S13.2b terraform-run on the Gateway: clones with the Vault deploy key, gets the IAM key from Vault, reaches AWS as itential-terraform (probe: no plan)
+      clone at 4f79b60e81b4, argv ['--action', 'probe'], uid 1001; caller arn:aws:iam::<account>:user/itential/itential-terraform
+        ok   return code 0
+        ok   AWS key from Vault
+        ok   caller itential-terraform
+        ok   backend init
+        ok   terraform 1.5.7
+        ok   clone at the pinned commit
+FAIL  S13.2c the Gateway's cloud-devops-pipeline pin is a commit on its protected main, every required check passed on it (GitHub read via gh)
+      RuntimeError: gh api repos/E-Conners-Lab/cloud-devops-pipeline/compare/4f79b60e81b410706835a730f054e998f216fef4...main: gh: Not Found (HTTP 404)
+FAIL  S13.2d each open lab edge target's key: in Vault, the Gateway reads it, the Platform cannot; lab-edge renders the pinned block, lab-edge-push and aws-vpn-monitor run with their aliases and refuse (no device, no AWS)
+      TypeError: 'NoneType' object is not subscriptable
+FAIL  S8.2d the device password in Vault equals the .env seed (seeded one way)
+      TypeError: 'NoneType' object is not subscriptable
+PASS  S8.2f an off-host Raft snapshot exists on this workstation (ADR 0065 decision 8)
+      newest off-host snapshot: vault-raft-20261116T003859Z.snap, 269 h old,  96K
+PASS  S8.3a no credential on the Platform: lab and lab-hosts nodes, the NetBox adapter and integrations carry Vault references
+      inventory lab: 12/12 nodes carry $GATEWAYSECRET_(lab-automation-password)
+      inventory lab-hosts: 3/3 nodes carry $GATEWAYSECRET_(lab-automation-password)
+      adapter NetBox token = $SECRET_services/netbox $KEY_token
+      integration netbox-api value = $SECRET_services/netbox $KEY_header
+      integration netbox-latest value = $SECRET_services/netbox $KEY_header
+FAIL  S8.3b the Gateway's Vault provider and aliases match the oracle (export compared)
+      TypeError: 'NoneType' object is not subscriptable
+PASS  S8.3c the NetBox adapter reads NetBox with the token the Platform resolves from Vault
+      NetBox adapter (token from Vault through the Platform): 24 devices
+PASS  S8.3d every lab device logs in with its password resolved from Vault (show clock)
+      show clock with the Vault-held password: {'br1-sw01': True, 'br1-wan01': True, 'br2-sw01': True, 'br2-wan01': True, 'dc1-acc01': True, 'dc1-leaf01': True, 'dc1-leaf02': True, 'dc1-spine01': True, 'dc1-spine02': True, 'dc1-wan01': True, 'dc1-wan02': True, 'isp-core01': True}
+PASS  S8.3e every lab host logs in with its password resolved from Vault (hostname)
+      hostname on lab-hosts with the Vault-held password: {'br1-host01': True, 'br2-host01': True, 'dc1-srv01': True}
+
+passed=9 failed=7 skipped=0

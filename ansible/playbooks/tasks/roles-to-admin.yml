@@ -4,9 +4,10 @@
 # re-run after anything that loads new code. Included by platform-ha2-gateway.yml (before the adapters) and
 # by tasks/platform-assets.yml (after them). The caller provides platform_local and a session in `login`.
 # the roles endpoint pages at 100; the admin group carries every role, as upstream does
+# 6.7.0 (ADR 0088): unsorted pages overlap (3 of 214 repeated, 3 missed), so the pages are sorted by _id
 - name: Every role id, page by page
   ansible.builtin.uri:
-    url: "{{ platform_local }}/authorization/roles?limit=100&skip={{ item }}"
+    url: "{{ platform_local }}/authorization/roles?limit=100&skip={{ item }}&sort=_id"
     headers: {Cookie: "{{ login.cookies_string }}"}
   register: role_pages
   loop: [0, 100, 200, 300]

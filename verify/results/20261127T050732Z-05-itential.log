@@ -1,0 +1,35 @@
+# test-05-itential 20261127T050732Z
+FAIL  S4.1 https://itential.lab.internal serves a lab-CA cert for itential.lab.internal, runs Platform 6.7.0, Gateway 5 registered and connected
+      platform reports 6.6.1, versions.yaml pins 6.7.0
+PASS  S4.2 Count Devices in NetBox through the lab-netbox integration returns NetBox's count == GET /api/dcim/devices/
+PASS  S4.3 Get Device Software Version via IAG: br1-wan01 = 17.13.01a, br1-sw01 = 4.33.1.1F, cross-checked over direct SSH
+PASS  S4.4 Add Branch VLAN: reserve + configure with approval; second run no-op; NetBox rollback on device failure
+PASS  S4.5 licence state (none required, owner decision 2026-09-07) recorded in manifest 3.5
+PASS  S4.6 the Platform node memory under 80 % after 24 h
+      Platform node 10.100.0.72: uptime 6713240s; RAM used 4281/7941 MB (53%); MongoDB wiredTiger 816 MB in cache of 1024 MB max
+FAIL  S4.7 mcp.lab.internal answers streamable HTTP from this Mac; get_health returns Platform 6.7.0; .mcp.json matches
+      MCP_HEADERS_CMD failed: mcp-client: no role or secret ID in this Keychain: run unwrap (or enrol) first
+      
+FAIL  S4.7b the production MCP server logs in to the Platform as svc-mcp (container env and the account's last login)
+      MCP_HEADERS_CMD failed: mcp-client: no role or secret ID in this Keychain: run unwrap (or enrol) first
+PASS  S4.7c the MCP port admits only tools.mcp_allow: a lab VM outside it is dropped
+FAIL  S4.7d production's MCP server refuses a caller without a Vault-signed token, and plain HTTP
+      mcp-client: no role or secret ID in this Keychain: run unwrap (or enrol) first
+      Traceback (most recent call last):
+        File "<string>", line 1, in <module>
+          import json,sys;h,p,s=json.load(sys.stdin)["Authorization"][7:].split(".");print(f"{h}.{p}.{s[::-1]}")
+                                ~~~~~~~~~^^^^^^^^^^^
+        File "/opt/homebrew/Cellar/python@3.14/3.14.8_2/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/__init__.py", line 298, in load
+          return loads(fp.read(),
+              cls=cls, object_hook=object_hook,
+              parse_float=parse_float, parse_int=parse_int,
+              parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)
+        File "/opt/homebrew/Cellar/python@3.14/3.14.8_2/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/__init__.py", line 352, in loads
+          return _default_decoder.decode(s)
+PASS  S4b.1 the PDI is reached through the servicenow-api Integration Model (authorized tools), and adapter-servicenow is gone
+PASS  S4b.2 Add Branch VLAN with change_request=true opens a standard change, work-notes the NetBox reservation, walks New->Scheduled->Implement->Review->Closed
+PASS  S4b.3 servicenow/README.md is the PDI rebuild record; the stock VLAN change template, the Network group and the AWS VPN change template exist on the instance
+PASS  S4b.4 SNOW_INSTANCE in .env and the manifest with its release family; password nowhere in the repo
+PASS  S4b.5 PDI admin interactive login within 10 days
+
+passed=11 failed=4 deferred=0 hibernated=0
