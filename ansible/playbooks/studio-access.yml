@@ -1,0 +1,186 @@
+---
+# control-plane Studio B0 (its PID Amendment v3.1): svc-studio on production, the account the Studio pick builds log in
+# to the Platform as (`make studio-access`). The same shared task svc-copilot, svc-netclaw and svc-mcp use.
+#
+# What it writes, and nothing else:
+#  - the custom role studio-build, created when absent or reset to its oracle (itential/studio/roles.yaml: the B0 gate's
+#    include list, exact methods)
+#  - the svc-studio entry and the studio-builders group in production's directory (tools-01), the account's first login
+#    and the group's assignedRoles: that one custom role (tasks/ldap-service-account.yml, svc_kind studio)
+#  - the password to a mode-600 file OUTSIDE this repo (studio_env_file), never to .env: `make studio-vault` moves it
+#    into production's Vault (lab/studio/svc-studio) and deletes the file
+# It gives the group nothing on inventories, gateways, service groups, agents or automations: what the builds need
+# beyond the roles is measured in B0, not granted ahead of it.
+- name: The svc-studio account on production (builder without administration)
+  hosts: ha2-platform[0]
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../../itential/ha2/versions.yaml
+    - ../../itential/versions.yaml
+  vars:
+    ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null
+    # production login, exactly as mcp-access.yml reaches the Platform
+    platform_local: "http://{{ (vms | selectattr('name', 'equalto', inventory_hostname) | first).ip }}:{{ platform.http_port }}"
+    admin_user: "{{ platform.admin_user }}"
+    admin_pw: "{{ lookup('ansible.builtin.env', 'ITENTIAL_ADMIN_PASSWORD') }}"
+    studio_user: svc-studio
+    studio_group: studio-builders
+    studio_password_env: SVC_STUDIO_PROD_PASSWORD
+    studio_env_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.config/itential-enterprise-lab/studio"
+    studio_env_file: "{{ studio_env_dir }}/svc-studio.env"
+    sta_oracle: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../../itential/studio/roles.yaml') | from_yaml).prod }}"
+  tasks:
+    - name: The password file lives outside the repo
+      ansible.builtin.assert:
+        that:
+          - not (studio_env_file | realpath).startswith((playbook_dir ~ '/../..') | realpath ~ '/')
+          - lookup('ansible.builtin.env', 'HOME') | length > 0
+        fail_msg: "{{ studio_env_file }} is inside the repo or HOME is unset"
+        quiet: true
+
+    # tasks/ldap-service-account.yml persists the password with lineinfile create: false, so the file must exist first
+    - name: Its folder (700) and the file (600), made before anything is written to it
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: "{{ item.state }}"
+        mode: "{{ item.mode }}"
+        modification_time: preserve
+        access_time: preserve
+      loop:
+        - {path: "{{ studio_env_dir }}", state: directory, mode: "0700"}
+        - {path: "{{ studio_env_file }}", state: touch, mode: "0600"}
+      loop_control:
+        label: "{{ item.path }}"
+      delegate_to: localhost
+      become: false
+
+    - name: Log in as {{ admin_user }}
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/login"
+        method: POST
+        body_format: json
+        body: {username: "{{ admin_user }}", password: "{{ admin_pw }}"}
+        status_code: 200
+      register: login
+      no_log: true
+
+    - name: The directory answers on tools-01
+      ansible.builtin.wait_for:
+        host: "{{ (vms | selectattr('role', 'equalto', 'tools') | first).ip }}"
+        port: "{{ ldap.port }}"
+        timeout: 60
+
+    # The narrow role (B0 gate): one custom role with exact methods, created when absent and reset to the oracle when
+    # it differs, as tasks/eval-access.yml does for the eval accounts. The shared task then gives the group only it.
+    - name: The oracle names studio-builders, studio- custom roles and exact method names
+      ansible.builtin.assert:
+        that:
+          - sta_oracle.group == studio_group
+          - sta_oracle.builtin | length == 0
+          - sta_oracle.custom | map(attribute='name') | reject('match', 'studio-') | list | length == 0
+          - sta_oracle.custom | map(attribute='methods') | flatten | map(attribute='name') | select('search', '[*]') | list | length == 0
+        fail_msg: "itential/studio/roles.yaml names another group, a built-in role, a non-studio custom role or a method glob"
+        quiet: true
+
+    - name: Every role, page by page
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/roles?limit=100&skip={{ item }}"
+        headers: {Cookie: "{{ login.cookies_string }}"}
+      register: sta_role_pages
+      loop: [0, 100, 200, 300, 400]
+      loop_control:
+        label: "skip={{ item }}"
+
+    - name: The role list and the methods the Platform's own roles name
+      ansible.builtin.set_fact:
+        sta_roles: "{{ sta_role_pages.results | map(attribute='json.results') | flatten }}"
+        sta_known: >-
+          {{ sta_role_pages.results | map(attribute='json.results') | flatten | map(attribute='allowedMethods') | flatten
+             | map(attribute='provenance') | zip(sta_role_pages.results | map(attribute='json.results') | flatten
+             | map(attribute='allowedMethods') | flatten | map(attribute='name')) | map('join', '/') | unique | list }}
+
+    # A method nobody's role lists is a typo or an upgrade's rename: stop before creating a role that grants nothing
+    - name: Every method of the custom role exists on this Platform
+      ansible.builtin.assert:
+        that:
+          - sta_roles | length == sta_role_pages.results[0].json.total | int
+          - wanted | difference(sta_known) | length == 0
+        fail_msg: "{{ item.name }}: not a method of any role here: {{ wanted | difference(sta_known) }}"
+        quiet: true
+      vars:
+        wanted: "{{ item.methods | map(attribute='provenance') | zip(item.methods | map(attribute='name')) | map('join', '/') | list }}"
+      loop: "{{ sta_oracle.custom }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: The custom role, created when absent or reset to the oracle when it differs
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/roles{{ '/' ~ have[0]._id if have else '' }}"
+        method: "{{ 'PATCH' if have else 'POST' }}"
+        headers: {Cookie: "{{ login.cookies_string }}"}
+        body_format: json
+        body: "{{ {'updates': doc} if have else {'role': doc | combine({'name': item.name, 'provenance': 'Custom'})} }}"
+        status_code: [200, 201]
+      vars:
+        have: "{{ sta_roles | selectattr('provenance', 'equalto', 'Custom') | selectattr('name', 'equalto', item.name) | list }}"
+        doc:
+          description: "{{ item.description }}"
+          allowedMethods: "{{ item.methods }}"
+          allowedViews: []
+        differs: >-
+          {{ (have[0].allowedMethods | default([]) | map(attribute='provenance')
+              | zip(have[0].allowedMethods | default([]) | map(attribute='name')) | map('join', '/') | sort)
+             != (item.methods | map(attribute='provenance') | zip(item.methods | map(attribute='name')) | map('join', '/') | sort)
+             if have else true }}
+      loop: "{{ sta_oracle.custom }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: differs | bool
+      changed_when: true
+
+    - name: Roles re-read
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/roles?limit=100&skip={{ item }}"
+        headers: {Cookie: "{{ login.cookies_string }}"}
+      register: sta_role_pages2
+      loop: [0, 100, 200, 300, 400]
+      loop_control:
+        label: "skip={{ item }}"
+
+    - name: The custom role exists once with exactly the oracle's methods
+      ansible.builtin.assert:
+        that:
+          - found | length == 1
+          - >-
+            found[0].allowedMethods | map(attribute='provenance') | zip(found[0].allowedMethods | map(attribute='name'))
+            | map('join', '/') | sort
+            == item.methods | map(attribute='provenance') | zip(item.methods | map(attribute='name')) | map('join', '/') | sort
+        fail_msg: "{{ item.name }}: {{ found | length }} role(s) by that name, or methods other than the oracle's"
+        quiet: true
+      vars:
+        found: >-
+          {{ sta_role_pages2.results | map(attribute='json.results') | flatten
+             | selectattr('provenance', 'equalto', 'Custom') | selectattr('name', 'equalto', item.name) | list }}
+      loop: "{{ sta_oracle.custom }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Put svc-studio in the studio-builders group
+      ansible.builtin.include_tasks: tasks/ldap-service-account.yml
+      vars:
+        svc_kind: studio
+        svc_user: "{{ studio_user }}"
+        svc_group: "{{ studio_group }}"
+        password_env: "{{ studio_password_env }}"
+        svc_role_set: prod
+        env_file: "{{ studio_env_file }}"
+        # production's directory is on tools-01 and takes ITENTIAL_ADMIN_PASSWORD (tools.compose.yml.j2)
+        ldap_container_host: tools-01
+        ldap_bind_password: "{{ admin_pw }}"
+        # as for svc-mcp: stop instead of writing a fallback group nobody measured
+        ldap_service_account_fallback: false
+
+    - name: Next step
+      ansible.builtin.debug:
+        msg: "svc-studio is ready. Now: make vault-login, then make studio-vault (moves the password into Vault, deletes the file)."

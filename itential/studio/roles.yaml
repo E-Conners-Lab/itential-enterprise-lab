@@ -1,0 +1,88 @@
+# The role oracle for svc-studio, the account control-plane's Studio pick builds log in to production's Platform as
+# (control-plane PID Amendment v3.1, plan docs/plan/studio-pick-build.md). Read by:
+#  - ansible/playbooks/studio-access.yml (the custom role, created or reset to exactly these methods; the account)
+#  - ansible/playbooks/tasks/ldap-service-account.yml (svc_kind studio: the group's assignedRoles)
+#  - scripts/studio-to-vault.py --role-check (make studio-role-check: the account's own whoami must hold exactly these)
+#  - tests/test_studio_access.py (the forbidden methods and the exact set, written into the test independently)
+#
+# History: B0 (2026-11-27) ran with an exclude half (every role but administration) and measured 1,563 methods,
+# including applyDeviceConfig, MOP.RunCommand, NetBox and ServiceNow writes and adminDeleteProject. The owner disabled
+# the account at the B0 gate. This include list is what B0 actually called (Session B's transcript and scripts, the
+# launcher's snapshot, rollback), each route mapped to its OpenAPI operationId, plus the tasks of the two workflows
+# its jobs ran.
+#
+# Known limit, stated: GatewayManager.runCode and GatewayManager.sendCommand are tasks of the workflows the builds run
+# ("Run Show Command on a Device" and the build's own). RBAC cannot narrow them: sendCommand sends any CLI, runCode
+# runs any script on the gateway. "Show commands only" is kept by the workflow's own guard (B0 QA AC4/AC4b/AC8) and,
+# in B1, by the proxy's content-vetted run grants - not by this role.
+prod:
+  group: studio-builders
+  builtin: []
+  # exact method names, no globs
+  custom:
+    - name: studio-build
+      description: "Studio pick builds: Studio projects and their workflows, job start/read, reads (control-plane PID v3.1)"
+      methods:
+        # Studio projects: the build's own project (deleteProject needs project ownership; adminDeleteProject is not here)
+        - {provenance: AutomationStudio, name: getProjects}
+        - {provenance: AutomationStudio, name: getProject}
+        - {provenance: AutomationStudio, name: exportProject}
+        - {provenance: AutomationStudio, name: importProject}
+        - {provenance: AutomationStudio, name: updateProject}
+        - {provenance: AutomationStudio, name: deleteProject}
+        - {provenance: AutomationStudio, name: getWorkflows}
+        - {provenance: AutomationStudio, name: getWorkflowDetailedByName}
+        - {provenance: AutomationStudio, name: getAppsAndAdapters}
+        - {provenance: AutomationStudio, name: getTemplates}
+        - {provenance: WorkflowBuilder, name: getTasksList}
+        - {provenance: WorkFlowEngine, name: validateWorkflowObject}
+        # jobs: start and read (no cancel, pause or resume: an Operations Manager cancel is not limited to own jobs)
+        - {provenance: OperationsManager, name: startJob}
+        - {provenance: OperationsManager, name: getJobs}
+        - {provenance: OperationsManager, name: getJob}
+        - {provenance: OperationsManager, name: getAutomations}
+        - {provenance: OperationsManager, name: getTriggers}
+        # tasks of the workflows the jobs run (see the known limit above)
+        - {provenance: GatewayManager, name: runCode}
+        - {provenance: GatewayManager, name: sendCommand}
+        - {provenance: WorkFlowEngine, name: query}
+        - {provenance: WorkFlowEngine, name: validateJsonSchema}
+        - {provenance: "lab-netbox:1.0.0", name: dcim_devices_list}
+        # reads: feasibility, design and the inventory snapshot
+        - {provenance: ConfigurationManager, name: getDevicesFiltered}
+        - {provenance: ConfigurationManager, name: getDeviceGroups}
+        - {provenance: ConfigurationManager, name: getBackedUpDevices}
+        - {provenance: ConfigurationManager, name: getBackups}
+        - {provenance: ConfigurationManager, name: getDeviceBackupById}
+        - {provenance: GatewayManager, name: getGateways}
+        - {provenance: GatewayManager, name: getServices}
+        - {provenance: GatewayManager, name: getAllActiveClients}
+        - {provenance: Health, name: getAdaptersHealth}
+        - {provenance: Health, name: getApplicationsHealth}
+        - {provenance: Integrations, name: getIntegrations}
+        - {provenance: IntegrationModels, name: getIntegrationModels}
+        - {provenance: InventoryManager, name: getInventories}
+        - {provenance: LifecycleManager, name: getResourceModelsHttp}
+        - {provenance: AgentProjectService, name: listAccessibleAgentNames}
+        - {provenance: AgentProjectService, name: listProfiles}
+        - {provenance: JsonForms, name: getForms}
+        - {provenance: MOP, name: listTemplates}
+        - {provenance: MOP, name: listAnalyticTemplates}
+        - {provenance: Jst, name: searchTransformations}
+  # Never as a built-in role. Globs over "<provenance>/<name>"; the shared task asserts the resolved built-ins against it.
+  deny:
+    - {provenance: "*", name: admin}
+    - {provenance: "*", name: apiwrite}
+    - {provenance: "*", name: designer}
+    - {provenance: "*", name: engineering}
+    - {provenance: "*", name: operations}
+    - {provenance: "*", name: support}
+    - {provenance: "*", name: builder}
+    - {provenance: "*", name: "*:create"}
+    - {provenance: "*", name: "*:update"}
+    - {provenance: "*", name: "*:delete"}
+    - {provenance: "*", name: "*:run"}
+    - {provenance: "*", name: "*:write"}
+    - {provenance: Authorization, name: "*"}
+    - {provenance: ConfigurationManager, name: "*"}
+    - {provenance: MOP, name: "*"}
