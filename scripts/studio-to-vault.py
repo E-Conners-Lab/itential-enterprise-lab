@@ -238,52 +238,8 @@ def role_check() -> int:
     return 0 if not failures else 1
 
 
-def main(argv: list[str]) -> int:
-    if argv == ["--login-check"]:
-        return login_check()
-    if argv == ["--role-check"]:
-        return role_check()
-    if argv not in ([], ["--rotate"]):
-        print(__doc__.split("\n\n")[1])
-        return 2
-    rotate = argv == ["--rotate"]
-    vault = dk.V["vault"]
-    addr, tok = dk.VAULT["prod"]["url"], dk.token("prod")
-    mount, approle = vault["kv_mount"], vault["approle_mount"]
-    data_path, meta_path = (
-        f"{mount}/data/{SECRET_PATH}",
-        f"{mount}/metadata/{SECRET_PATH}",
-    )
-    cidr = client_cidr()
-    password = read_password()
-
-    # 2. the secret
-    have, meta = call(addr, tok, "GET", meta_path)
-    if have == 200 and not rotate:
-        print(
-            f"Vault already holds {data_path}; run with --rotate if studio-access made a new password - nothing done"
-        )
-        return 1
-    if have not in (200, 404):
-        print(
-            f"Vault answered {have} for {meta_path} (token expired? make vault-login) - nothing done"
-        )
-        return 1
-    cas = int(meta.get("data", {}).get("current_version", 0)) if have == 200 else 0
-    stored = dk.vault(
-        addr,
-        tok,
-        "POST",
-        data_path,
-        {"options": {"cas": cas}, "data": {"username": USERNAME, "password": password}},
-    )
-    if stored != 200:
-        print(
-            f"Vault answered {stored} writing {data_path} - nothing else done, the file is kept"
-        )
-        return 1
-    print(f"stored: {data_path} (cas {cas})")
-
+def _role_and_proof(addr: str, tok: str, mount: str, approle: str, data_path: str, cidr: str) -> int:
+    """Steps 3 and 4: write the policy and the AppRole, then prove them from this Mac."""
     # 3. the policy and the AppRole
     policy = f'path "{data_path}" {{\n  capabilities = ["read"]\n}}\n'
     for status, what in (
@@ -351,6 +307,72 @@ def main(argv: list[str]) -> int:
         print(
             "the AppRole does not behave as intended - the file is kept; fix and re-run with --rotate"
         )
+        return 1
+    return 0
+
+
+def role_only() -> int:
+    """Re-apply the policy and the AppRole to a password already in Vault; no password file needed."""
+    vault = dk.V["vault"]
+    addr, tok = dk.VAULT["prod"]["url"], dk.token("prod")
+    mount, approle = vault["kv_mount"], vault["approle_mount"]
+    data_path, meta_path = f"{mount}/data/{SECRET_PATH}", f"{mount}/metadata/{SECRET_PATH}"
+    have, _ = call(addr, tok, "GET", meta_path)
+    if have != 200:
+        print(f"Vault answered {have} for {meta_path}: no stored password (make studio-vault) - nothing done")
+        return 1
+    return _role_and_proof(addr, tok, mount, approle, data_path, client_cidr())
+
+
+def main(argv: list[str]) -> int:
+    if argv == ["--login-check"]:
+        return login_check()
+    if argv == ["--role-check"]:
+        return role_check()
+    if argv == ["--role"]:
+        return role_only()
+    if argv not in ([], ["--rotate"]):
+        print(__doc__.split("\n\n")[1])
+        return 2
+    rotate = argv == ["--rotate"]
+    vault = dk.V["vault"]
+    addr, tok = dk.VAULT["prod"]["url"], dk.token("prod")
+    mount, approle = vault["kv_mount"], vault["approle_mount"]
+    data_path, meta_path = (
+        f"{mount}/data/{SECRET_PATH}",
+        f"{mount}/metadata/{SECRET_PATH}",
+    )
+    cidr = client_cidr()
+    password = read_password()
+
+    # 2. the secret
+    have, meta = call(addr, tok, "GET", meta_path)
+    if have == 200 and not rotate:
+        print(
+            f"Vault already holds {data_path}; run with --rotate if studio-access made a new password - nothing done"
+        )
+        return 1
+    if have not in (200, 404):
+        print(
+            f"Vault answered {have} for {meta_path} (token expired? make vault-login) - nothing done"
+        )
+        return 1
+    cas = int(meta.get("data", {}).get("current_version", 0)) if have == 200 else 0
+    stored = dk.vault(
+        addr,
+        tok,
+        "POST",
+        data_path,
+        {"options": {"cas": cas}, "data": {"username": USERNAME, "password": password}},
+    )
+    if stored != 200:
+        print(
+            f"Vault answered {stored} writing {data_path} - nothing else done, the file is kept"
+        )
+        return 1
+    print(f"stored: {data_path} (cas {cas})")
+
+    if _role_and_proof(addr, tok, mount, approle, data_path, cidr) != 0:
         return 1
 
     # 5. the password now lives in Vault only

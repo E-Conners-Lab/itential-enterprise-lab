@@ -349,13 +349,17 @@ mcp-access: ## svc-mcp on production: LDAP user, mcp-builders group, its access 
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/mcp-access.yml $(if $(RECREATE_INVENTORIES),-e mcp_recreate_inventories=true,)
 
 # control-plane Studio B0 (its PID Amendment v3.1): svc-studio, the account Studio pick builds log in as
-.PHONY: studio-access studio-vault studio-disable studio-enable studio-login-check studio-role-check
+.PHONY: studio-access studio-vault studio-vault-role studio-disable studio-enable studio-login-check studio-role-check
 studio-access: ## svc-studio on production: LDAP user, studio-builders group; password to a 600 file outside the repo
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-access.yml
 
 studio-vault: ## svc-studio's password into production's Vault + AppRole studio-proxy (make vault-login first; ROTATE=1)
 	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
 	.venv/bin/python scripts/studio-to-vault.py $(if $(ROTATE),--rotate,)
+
+studio-vault-role: ## Re-apply policy + AppRole studio-proxy to the password already in Vault, then prove it (make vault-login first)
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	.venv/bin/python scripts/studio-to-vault.py --role
 
 studio-disable: ## svc-studio OFF: account inactive, sessions ended, studio-builders roles emptied (Vault/AppRole kept)
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-state.yml -e studio_state=disabled
