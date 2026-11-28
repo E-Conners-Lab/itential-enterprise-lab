@@ -655,11 +655,16 @@ operations_manager:
 automation_access:
   # the plays' admin login and the alert relay hold admin_group (measured on both tiers); the copilot group keeps
   # svc-copilot's reads (production's values are the ones the department session set by hand); mcp-builders is the
-  # production MCP server's account (ADR 0083: it reads and starts every automation the plays make, edits none)
+  # production MCP server's account (ADR 0083: it reads and starts every automation the plays make, edits none);
+  # studio-builders is control-plane Studio's builder account (owner decision 2026-11-28: reads, starts and edits them,
+  # except the skills eval suite's, which stay the eval groups' alone)
   read:
-    prod: [admin_group, copilot-readonly, mcp-builders]
+    prod: [admin_group, copilot-readonly, mcp-builders, studio-builders]
     dev: [admin_group, copilot-builders]
   write: [admin_group]
+  write_builders:
+    prod: [studio-builders]
+    dev: []
   # the automations NetClaw's group may also read and start: exactly the routes of its tools (the AWS VPN five: ADR 0082
   # amendment A1; they exist on the AWS VPN's tier only, and a name absent from a tier is skipped there)
   netclaw: [Run Show Command on a Device, Describe Job, Add Branch VLAN, platform-guide, platform-guide-local,
@@ -695,6 +700,11 @@ mcp_access:
   user: svc-mcp
   group: mcp-builders
   password_env: SVC_MCP_PROD_PASSWORD
+
+# control-plane Studio's builder account svc-studio (make studio-access; itential/studio/roles.yaml): production only.
+# The replay creates the lab inventories with this group once it exists (tasks/platform-assets.yml).
+studio_access:
+  group: studio-builders
 
 # ADR 0084: the skills eval suite's two accounts, production only (the scratch lab is production's). `run` is the
 # runner's agent-tool account: it starts the three agent-tool automations and the eval agents' sessions, reads their

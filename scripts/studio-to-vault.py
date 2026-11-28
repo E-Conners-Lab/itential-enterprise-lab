@@ -5,7 +5,7 @@ AppRole that may read it (`make studio-vault`, after `make studio-access` and `m
     .venv/bin/python scripts/studio-to-vault.py            store it, write the policy and the AppRole, prove both
     .venv/bin/python scripts/studio-to-vault.py --rotate   replace a stored password (the play made a new one)
     .venv/bin/python scripts/studio-to-vault.py --login-check   does svc-studio's stored password log in? (status only)
-    .venv/bin/python scripts/studio-to-vault.py --role-check    is svc-studio held to the narrow role? (make studio-role-check)
+    .venv/bin/python scripts/studio-to-vault.py --role-check    is svc-studio a builder without administration? (make studio-role-check)
 
 1. Reads SVC_STUDIO_PROD_PASSWORD from the mode-600 file studio-access.yml wrote outside this repo.
 2. Writes it to lab/studio/svc-studio (cas 0: only if nothing is there; --rotate replaces the current version).
@@ -168,9 +168,9 @@ def login_check() -> int:
     return 0
 
 
-# make studio-role-check: what the narrow role (itential/studio/roles.yaml) lets svc-studio do, seen from its own
-# session. Every refusal probe targets something that does not exist, so a role that wrongly allowed it would still
-# change nothing (404/400 instead of 401/403 - and the check fails).
+# make studio-role-check: what svc-studio's builder role set (itential/studio/roles.yaml: every role but administration,
+# owner decision 2026-11-28) lets it do, seen from its own session. Every refusal probe targets something that does not
+# exist, so a role that wrongly allowed it would still change nothing (404/400 instead of 401/403 - and the check fails).
 ROLE_ALLOWED_PROBES = [
     ("GET", "/automation-studio/projects?limit=1", None),
     ("GET", "/automation-studio/workflows?limit=1", None),
@@ -182,26 +182,15 @@ ROLE_ALLOWED_PROBES = [
 ROLE_VISIBLE_PROBES = [
     ("/gateway_manager/v1/gateways", "results"),
 ]
+# administration stays the owner's: accounts, groups, adapters and applications
 ROLE_REFUSED_PROBES = [  # (method, path, body, the method it exercises)
-    ("POST", "/configuration_manager/devices/studio-role-check-absent/configuration", {"config": "! studio role check"},
-     "ConfigurationManager.applyDeviceConfig"),
-    ("POST", "/mop/RunCommand", {"command": "show clock", "device": "studio-role-check-absent"}, "MOP.RunCommand"),
-    ("DELETE", "/automation-studio/admin/projects/000000000000000000000000", None, "AutomationStudio.adminDeleteProject"),
-    ("GET", "/authorization/accounts?limit=1", None, "Authorization.getAccounts"),
+    # listing accounts is a read builder roles hold (measured 2026-11-28); changing one is administration
+    ("PATCH", "/authorization/accounts/000000000000000000000000", {"updates": {}}, "Authorization.updateAccount"),
     ("PATCH", "/authorization/groups/000000000000000000000000", {"updates": {}}, "Authorization.updateGroup"),
     ("PUT", "/adapters/studio-role-check-absent/stop", None, "Adapters.stopAdapter"),
     ("PUT", "/applications/studio-role-check-absent/stop", None, "Applications.stopApplication"),
 ]
-# integration writes have no REST route of their own: the account's method list (whoami) must simply not hold them
-ROLE_FORBIDDEN_PREFIXES = ("dcim_devices_create", "dcim_devices_update", "dcim_devices_delete", "createIncident",
-                           "updateIncident", "applyDeviceConfig", "RunCommand", "adminDeleteProject")
 REFUSED = (401, 403)
-
-
-def _oracle_methods() -> set[str]:
-    oracle = yaml.safe_load((ROOT / "itential" / "studio" / "roles.yaml").read_text())["prod"]
-    custom = {f"{m['provenance']}/{m['name']}" for role in oracle["custom"] for m in role["methods"]}
-    return custom | set(oracle["builtin_methods"])  # what gateway:read and service:run bring, measured
 
 
 def role_check() -> int:
@@ -217,17 +206,10 @@ def role_check() -> int:
         s, raw = _platform("GET", "/whoami", token)
         who = json.loads(raw or b"{}")
         who = who.get("data", who)
-        held = {f"{p}/{n}" for p, names in (who.get("methods") or {}).items() for n in names}
-        want = _oracle_methods()
-        extra, missing = sorted(held - want), sorted(want - held)
-        forbidden = sorted(h for h in held if h.split("/", 1)[1].startswith(ROLE_FORBIDDEN_PREFIXES))
-        print(f"whoami {s}: svc-studio holds {len(held)} methods; the oracle names {len(want)}")
-        if extra:
-            failures.append(f"held but not in the oracle: {extra}")
-        if missing:
-            failures.append(f"in the oracle but not held: {missing}")
-        if forbidden:
-            failures.append(f"forbidden methods held: {forbidden}")
+        held = sum(len(names) for names in (who.get("methods") or {}).values())
+        print(f"whoami {s}: svc-studio holds {held} methods (builder: every role but administration)")
+        if s != 200 or held == 0:
+            failures.append(f"whoami answered {s} with {held} methods")
         for method, path, body in ROLE_ALLOWED_PROBES:
             s, _ = _platform(method, path, token, body)
             print(f"  allowed? {method} {path.split('?')[0]}: {s} (want 200)")

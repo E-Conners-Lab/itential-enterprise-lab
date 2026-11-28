@@ -49,71 +49,6 @@ def _constants() -> dict:
     return out
 
 
-# The B0 gate's include list, written here independently of itential/studio/roles.yaml: what B0 actually called.
-NARROW = {
-    "AutomationStudio/getProjects", "AutomationStudio/getProject", "AutomationStudio/exportProject",
-    "AutomationStudio/importProject", "AutomationStudio/updateProject", "AutomationStudio/deleteProject",
-    "AutomationStudio/getWorkflows", "AutomationStudio/getWorkflowDetailedByName", "AutomationStudio/getAppsAndAdapters",
-    "AutomationStudio/getTemplates", "WorkflowBuilder/getTasksList", "WorkFlowEngine/validateWorkflowObject",
-    "OperationsManager/startJob", "OperationsManager/getJobs", "OperationsManager/getJob",
-    "OperationsManager/getAutomations", "OperationsManager/getTriggers",
-    "GatewayManager/runCode", "GatewayManager/sendCommand", "WorkFlowEngine/query", "WorkFlowEngine/validateJsonSchema",
-    "lab-netbox:1.0.0/dcim_devices_list",
-    "ConfigurationManager/getDevicesFiltered", "ConfigurationManager/getDeviceGroups",
-    "ConfigurationManager/getBackedUpDevices", "ConfigurationManager/getBackups", "ConfigurationManager/getDeviceBackupById",
-    "GatewayManager/getGateways", "GatewayManager/getServices", "GatewayManager/getAllActiveClients",
-    "Health/getAdaptersHealth", "Health/getApplicationsHealth", "Integrations/getIntegrations",
-    "IntegrationModels/getIntegrationModels", "InventoryManager/getInventories", "LifecycleManager/getResourceModelsHttp",
-    "AgentProjectService/listAccessibleAgentNames", "AgentProjectService/listProfiles", "JsonForms/getForms",
-    "MOP/listTemplates", "MOP/listAnalyticTemplates", "Jst/searchTransformations",
-}
-
-
-def _narrow_methods() -> set[str]:
-    prod = yaml.safe_load(ROLES.read_text())["prod"]
-    return {f"{m['provenance']}/{m['name']}" for role in prod["custom"] for m in role["methods"]}
-
-
-# Gateway Manager filters gateways and services by group AND by its own built-in roles (group-based access on top of
-# RBAC): the custom role's getGateways answered 200 with 0 gateways even with the group on the cluster (2026-11-28).
-# The owner accepted these two built-ins that day; written here independently of the oracle.
-GATEWAY_BUILTINS = [
-    {"provenance": "GatewayManager", "name": "gateway:read"},
-    {"provenance": "GatewayManager", "name": "service:run"},
-]
-
-
-def test_the_oracle_is_one_custom_role_with_exactly_the_b0_include_list() -> None:
-    prod = yaml.safe_load(ROLES.read_text())["prod"]
-    assert set(prod) == {"group", "builtin", "builtin_methods", "custom", "deny", "deny_except"}
-    assert prod["group"] == "studio-builders" and prod["builtin"] == GATEWAY_BUILTINS
-    assert [r["name"] for r in prod["custom"]] == ["studio-build"]
-    assert _narrow_methods() == NARROW
-    assert not any("*" in m for m in _narrow_methods()), "exact names, no globs"
-
-
-def test_the_include_list_holds_no_device_change_identity_or_platform_control() -> None:
-    for key in _narrow_methods():
-        provenance, name = key.split("/", 1)
-        assert provenance not in {"Authorization", "UserManagement", "AdminEssentials", "Adapters", "Applications",
-                                  "Server", "LDAP", "SSO", "OAuth", "Indexes", "Profiles", "Customization"}, key
-        assert "admin" not in name.lower() and not name.startswith(("apply", "RunCommand", "push", "set")), key
-        if provenance == "ConfigurationManager":
-            assert name.startswith("get"), f"Configuration Manager reads only: {key}"
-        if provenance == "MOP":
-            assert name.startswith("list"), f"MOP reads only: {key}"
-        if provenance.lower().startswith(("lab-netbox", "netbox", "servicenow", "lab-servicenow")):
-            assert name.endswith("_list") or name.startswith("get"), f"integration reads only: {key}"
-        if any(w in name.lower() for w in ("create", "update", "delete", "import", "start")):
-            assert key in {"AutomationStudio/importProject", "AutomationStudio/updateProject",
-                           "AutomationStudio/deleteProject", "OperationsManager/startJob"}, key
-
-
-def test_the_deny_list_keeps_built_in_write_and_identity_roles_out() -> None:
-    deny = {f"{d['provenance']}/{d['name']}" for d in yaml.safe_load(ROLES.read_text())["prod"]["deny"]}
-    assert {"*/admin", "*/apiwrite", "*/*:write", "Authorization/*", "ConfigurationManager/*", "MOP/*"} <= deny
-
-
 def test_the_shared_task_knows_the_studio_kind() -> None:
     kind = yaml.safe_load(TASK.read_text())[0]["vars"]["svc_kinds"]["studio"]
     assert kind["oracle"] == "itential/studio/roles.yaml"
@@ -274,127 +209,184 @@ def test_the_login_check_prints_statuses_only_and_logs_out_a_token_it_gets() -> 
     assert "secret_id_num_uses" not in body  # it mints from the existing single-use role, it never widens it
 
 
-def test_studio_access_creates_the_custom_role_from_the_oracle_before_the_account() -> None:
+
+
+# --- Builder without administration (owner decision 2026-11-28) ------------------------------------------------------
+# The narrow role could not build what the Studio cards recommend, so svc-studio is a builder like svc-mcp: every role
+# but identity, session, server, adapter and application administration. Written here independently of both oracles.
+ADMIN_ROLES = {
+    "Authorization/admin", "UserManagement/admin", "AdminEssentials/admin", "OAuth/admin", "SSO/admin",
+    "SSOGroupMappings/admin", "Customization/admin", "Profiles/admin", "Server/admin", "Indexes/admin", "LDAP/admin",
+    "Adapters/admin", "Applications/admin",
+}
+MCP_ROLES = ROOT / "itential" / "mcp" / "roles.yaml"
+OBJECT_TASK = ROOT / "ansible" / "playbooks" / "tasks" / "studio-object-access.yml"
+AUTOMATION_TASK = ROOT / "ansible" / "playbooks" / "tasks" / "automation-access.yml"
+ASSETS_TASK = ROOT / "ansible" / "playbooks" / "tasks" / "platform-assets.yml"
+
+
+def _keys(entries: list[dict]) -> set[str]:
+    return {f"{e['provenance']}/{e['name']}" for e in entries}
+
+
+def _uri_writes(tasks: list[dict]) -> list[dict]:
+    return [
+        t for t in tasks
+        if "ansible.builtin.uri" in t and t["ansible.builtin.uri"].get("method", "GET") in {"PUT", "PATCH", "POST", "DELETE"}
+        and not t["ansible.builtin.uri"]["url"].endswith(("/login", "/logout"))
+    ]
+
+
+def test_the_oracle_is_an_exclude_half_with_exactly_the_administration_roles() -> None:
+    prod = yaml.safe_load(ROLES.read_text())["prod"]
+    assert set(prod) == {"group", "exclude"}
+    assert prod["group"] == "studio-builders"
+    assert _keys(prod["exclude"]) == ADMIN_ROLES
+    # the same set svc-mcp is held to, so the two builder accounts cannot drift apart
+    assert _keys(prod["exclude"]) == _keys(yaml.safe_load(MCP_ROLES.read_text())["prod"]["exclude"])
+
+
+def test_the_play_checks_every_excluded_role_exists_before_the_account() -> None:
     tasks = yaml.safe_load(PLAY.read_text())[0]["tasks"]
     names = [x["name"] for x in tasks]
-    create = names.index("The custom role, created when absent or reset to the oracle when it differs")
-    proof = names.index("The custom role exists once with exactly the oracle's methods")
+    exists = next(i for i, n in enumerate(names) if n.startswith("Every role the oracle excludes exists"))
     account = names.index("Put svc-studio in the studio-builders group")
-    assert create < proof < account
-    assert not any("excludes" in n for n in names), "the exclude-half check is gone"
-    body = tasks[create]["ansible.builtin.uri"]["body"]
-    assert "'provenance': 'Custom'" in body and "allowedMethods" in json.dumps(tasks[create]["vars"]["doc"])
+    objects = next(i for i, t in enumerate(tasks) if t.get("ansible.builtin.include_tasks") == "tasks/studio-object-access.yml")
+    assert exists < account < objects
+    assert not any("custom role" in n.lower() for n in names), "the narrow custom role is gone"
+    that = "\n".join(tasks[exists]["ansible.builtin.assert"]["that"])
+    assert "absent | length == 0" in that and "json.total" in that
 
 
-def test_the_role_check_probes_are_refusal_safe_and_cover_the_dangerous_methods() -> None:
-    import importlib.util
+def test_object_access_writes_only_the_group_on_the_cluster_agents_project_and_requested_inventories() -> None:
+    tasks = yaml.safe_load(OBJECT_TASK.read_text())
+    writes = _uri_writes(tasks)
+    by_target = {}
+    for t in writes:
+        u = t["ansible.builtin.uri"]
+        by_target[(u["method"], u["url"].split("}}/", 1)[1].split("/{{", 1)[0])] = t
+    assert set(by_target) == {
+        ("PUT", "gateway_manager/v1/gateways"),
+        ("PATCH", "agent-project-service/agents"),
+        ("PATCH", "agent-project-service/projects"),
+        ("DELETE", "inventory_manager/v1/inventories"),
+    }
+    payload = by_target[("PUT", "gateway_manager/v1/gateways")]["ansible.builtin.uri"]["body"]["payload"]
+    assert set(payload) == {"cluster_id", "enabled", "readonly", "description", "certificates", "groups"}
+    delete = by_target[("DELETE", "inventory_manager/v1/inventories")]
+    assert delete["when"] == "studio_recreate_inventories | default(false) | bool"
+    agents = by_target[("PATCH", "agent-project-service/agents")]
+    assert "item.name not in skills_lab.agents" in agents["when"], "the eval agents stay the eval group's alone"
+    assert tasks[-1]["ansible.builtin.include_tasks"] == "tasks/automation-access.yml"
+    text = OBJECT_TASK.read_text()
+    assert all(w in text for w in ("gw_missing", "agent_missing", "project_missing"))
 
-    spec = importlib.util.spec_from_file_location("s2v", SCRIPT)
+
+def test_versions_give_the_group_read_and_write_on_production_automations_only() -> None:
+    v = yaml.safe_load(VERSIONS.read_text())
+    assert v["studio_access"] == {"group": "studio-builders"}
+    access = v["automation_access"]
+    assert "studio-builders" in access["read"]["prod"] and "studio-builders" not in access["read"]["dev"]
+    assert access["write"] == ["admin_group"]
+    assert access["write_builders"] == {"prod": ["studio-builders"], "dev": []}
+
+
+def test_automation_access_adds_builders_to_write_except_on_the_eval_automations() -> None:
+    text = AUTOMATION_TASK.read_text()
+    assert "automation_access.write_builders[aac_tier]" in text
+    assert text.count("aac_write_builders") >= 4  # resolved once; used by the name check, the PATCH and the proof
+    assert "aac_eval_names" in text and "aac_skip" in text  # eval automations excluded; absent Studio group skipped
+
+
+def test_the_replay_creates_both_inventories_with_the_studio_group_once_it_exists() -> None:
+    assets = ASSETS_TASK.read_text()
+    assert assets.count("else pa_prod_groups)) }}") == 2
+    assert "[mcp_access.group] + ([studio_access.group] if studio_access is defined" in assets
+
+
+def test_the_role_check_proves_administration_is_refused_and_gateway5_is_visible() -> None:
     text = SCRIPT.read_text()
+    assert "_oracle_methods" not in text and "ROLE_FORBIDDEN_PREFIXES" not in text
     tree = ast.parse(text)
-    consts = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id.startswith("ROLE_"):
-            consts[node.targets[0].id] = ast.literal_eval(node.value)
-    refused = consts["ROLE_REFUSED_PROBES"]
-    covered = {name for *_, name in refused}
-    assert {"ConfigurationManager.applyDeviceConfig", "MOP.RunCommand", "AutomationStudio.adminDeleteProject",
-            "Authorization.getAccounts", "Adapters.stopAdapter", "Applications.stopApplication"} <= covered
-    for method, path, body, name in refused:
-        # a probe that a wrong role allowed must still change nothing: it names something that does not exist
+    consts = {
+        n.targets[0].id: ast.literal_eval(n.value)
+        for n in tree.body
+        if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id.startswith("ROLE_")
+    }
+    covered = {name for *_, name in consts["ROLE_REFUSED_PROBES"]}
+    # listing accounts is a read a builder role holds (measured 2026-11-28: 200); changing one is administration
+    assert covered == {"Authorization.updateAccount", "Authorization.updateGroup", "Adapters.stopAdapter",
+                       "Applications.stopApplication"}
+    for method, path, body, name in consts["ROLE_REFUSED_PROBES"]:
+        # a probe a wrong role allowed must still change nothing: it names something that does not exist
         assert method == "GET" or "studio-role-check-absent" in path + json.dumps(body) or "000000000000000000000000" in path, name
     assert all(m == "GET" for m, _, _ in consts["ROLE_ALLOWED_PROBES"]), "allowed probes only read"
-    assert {"applyDeviceConfig", "RunCommand", "createIncident", "dcim_devices_create"} <= set(consts["ROLE_FORBIDDEN_PREFIXES"])
+    assert ("/gateway_manager/v1/gateways", "results") in consts["ROLE_VISIBLE_PROBES"]
     assert "REFUSED = (401, 403)" in text
     body = text.split("def role_check()", 1)[1].split("\ndef ", 1)[0]
     assert '_platform("POST", "/logout", token)' in body and "finally:" in body
     for leak in ("print(creds", "print(token", "print(raw"):
         assert leak not in body, leak
-    del spec
 
 
-GATEWAY_PLAY = ROOT / "ansible" / "playbooks" / "studio-gateway-access.yml"
+def test_make_studio_access_can_recreate_inventories_and_the_gateway_play_is_folded_in() -> None:
+    text = MAKEFILE.read_text()
+    target = text.split("\nstudio-access:", 1)[1].split("\n\n", 1)[0]
+    assert "playbooks/studio-access.yml" in target and "studio_recreate_inventories=true" in target
+    assert "studio-gateway-access" not in text
+    assert not (ROOT / "ansible" / "playbooks" / "studio-gateway-access.yml").exists()
 
 
-def _uri_tasks(play: Path) -> list[dict]:
-    doc = yaml.safe_load(play.read_text())
-    return [t["ansible.builtin.uri"] for t in doc[0]["tasks"] if "ansible.builtin.uri" in t]
+def test_the_shared_task_has_no_studio_only_deny_exception() -> None:
+    assert "deny_except" not in TASK.read_text()
 
 
-def test_gateway_access_writes_only_the_group_on_the_gateway5_cluster() -> None:
-    """Least privilege: one PUT on the cluster, the six fields read back, the group appended; no service group,
-    inventory or agent write (the cluster's default service group takes the cluster's groups by itself)."""
-    writes = [
-        u
-        for u in _uri_tasks(GATEWAY_PLAY)
-        if u.get("method", "GET") in {"PUT", "PATCH", "POST", "DELETE"} and not u["url"].endswith(("/login", "/logout"))
+# verify S17.2 (verify/netclawcheck.py gbac) failed after studio-access on 2026-11-28: it held every automation's write
+# to admin_group alone and did not know the eval_jobs automations. Run it against a fake Platform.
+def _netclawcheck():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("netclawcheck", ROOT / "verify" / "netclawcheck.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _FakeAdmin:
+    def __init__(self, autos: list[dict]) -> None:
+        self.autos = autos
+
+    def req(self, method: str, path: str, *args, **kwargs):
+        if path.startswith("/authorization/groups"):
+            names = {n for a in self.autos for side in ("read", "write") for n in a["gbac"][side]}
+            return 200, {"results": [{"_id": n, "name": n} for n in sorted(names)]}
+        return 200, {"data": self.autos}
+
+
+def _autos(builder_write: bool) -> list[dict]:
+    v = yaml.safe_load(VERSIONS.read_text())
+    access, ev = v["automation_access"], v["eval_access"]
+    base = list(access["read"]["prod"])
+    plain_write = ["admin_group"] + (access["write_builders"]["prod"] if builder_write else [])
+    return [
+        {"name": "A Studio-built automation", "gbac": {"read": base, "write": plain_write}},
+        {"name": access["netclaw"][0], "gbac": {"read": base + [v["netclaw"]["group"]], "write": plain_write}},
+        {"name": access["eval"][0], "gbac": {"read": ["admin_group", ev["run"]["group"]], "write": ["admin_group"]}},
+        {"name": access["eval_runner"][0], "gbac": {"read": ["admin_group", ev["approve"]["group"]], "write": ["admin_group"]}},
+        {"name": access["eval_jobs"][0], "gbac": {"read": ["admin_group", ev["jobs"]["group"]], "write": ["admin_group"]}},
     ]
-    assert len(writes) == 1
-    (put,) = writes
-    assert put["method"] == "PUT" and "gateway_manager/v1/gateways/" in put["url"]
-    payload = put["body"]["payload"]
-    assert set(payload) == {"cluster_id", "enabled", "readonly", "description", "certificates", "groups"}
-    assert "studio_group" in payload["groups"] and "item.groups" in payload["groups"]
 
 
-def test_gateway_access_targets_only_the_gateway5_cluster_and_proves_it() -> None:
-    text = GATEWAY_PLAY.read_text()
-    assert "stack.gateway5_cluster_id" in text
-    assert "inventory_manager/v1/inventories/" not in text  # inventories are reported, never changed
-    assert "ansible.builtin.assert" in text and "gw_missing" in text and "default_sg_missing" in text
+def test_verify_gbac_accepts_builder_write_and_the_eval_jobs_automations(monkeypatch) -> None:
+    mod = _netclawcheck()
+    monkeypatch.setattr(mod, "logins", lambda tier: (None, _FakeAdmin(_autos(builder_write=True))))
+    mod.gbac("prod")
 
 
-def test_gateway_access_names_the_same_group_as_studio_access() -> None:
-    group = yaml.safe_load(PLAY.read_text())[0]["vars"]["studio_group"]
-    assert yaml.safe_load(GATEWAY_PLAY.read_text())[0]["vars"]["studio_group"] == group == "studio-builders"
+def test_verify_gbac_still_fails_an_automation_without_the_builder_write(monkeypatch) -> None:
+    import pytest
 
-
-def test_the_make_target_runs_the_gateway_play() -> None:
-    makefile = (ROOT / "Makefile").read_text()
-    assert "studio-gateway-access:" in makefile and "playbooks/studio-gateway-access.yml" in makefile
-
-
-def test_the_built_in_roles_bring_only_gateway_manager_reads_and_runs() -> None:
-    """builtin_methods is what the two built-ins measured on the Platform (make studio-role-check); the role check holds
-    the account to the custom methods plus these, exactly."""
-    prod = yaml.safe_load(ROLES.read_text())["prod"]
-    for key in prod["builtin_methods"]:
-        provenance, name = key.split("/", 1)
-        assert provenance == "GatewayManager", key
-        assert "admin" not in name.lower(), key
-        assert not name.startswith(("create", "update", "delete", "apply", "push", "set", "import", "add", "remove")), key
-
-
-def test_studio_access_allows_exactly_the_two_gateway_built_ins() -> None:
-    tasks = yaml.safe_load(PLAY.read_text())[0]["tasks"]
-    check = next(x for x in tasks if x["name"].startswith("The oracle names studio-builders"))
-    that = "\n".join(check["ansible.builtin.assert"]["that"])
-    assert "sta_oracle.builtin | length == 0" not in that
-    assert "['GatewayManager/gateway:read', 'GatewayManager/service:run']" in that
-
-
-def test_the_role_check_counts_the_built_ins_and_proves_gateway5_is_visible() -> None:
-    text = SCRIPT.read_text()
-    oracle_fn = text.split("def _oracle_methods()", 1)[1].split("\ndef ", 1)[0]
-    assert 'oracle["builtin_methods"]' in oracle_fn
-    body = text.split("def role_check()", 1)[1].split("\ndef ", 1)[0]
-    assert "ROLE_VISIBLE_PROBES" in body
-    tree = ast.parse(text)
-    visible = next(
-        ast.literal_eval(n.value) for n in tree.body
-        if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "ROLE_VISIBLE_PROBES"
-    )
-    assert ("/gateway_manager/v1/gateways", "results") in visible
-
-
-def test_the_deny_list_keeps_run_roles_out_but_the_one_approved_exception() -> None:
-    prod = yaml.safe_load(ROLES.read_text())["prod"]
-    deny = {f"{d['provenance']}/{d['name']}" for d in prod["deny"]}
-    assert "*/*:run" in deny, "every other *:run role stays denied"
-    assert [f"{d['provenance']}/{d['name']}" for d in prod["deny_except"]] == ["GatewayManager/service:run"]
-
-
-def test_the_shared_task_exempts_only_listed_built_ins_by_exact_key() -> None:
-    task = (ROOT / "ansible" / "playbooks" / "tasks" / "ldap-service-account.yml").read_text()
-    assert "reject('in', deny_except)" in task
-    assert "deny_except | difference(oracle_keys)" in task  # an exception the oracle does not also name fails
+    mod = _netclawcheck()
+    monkeypatch.setattr(mod, "logins", lambda tier: (None, _FakeAdmin(_autos(builder_write=False))))
+    with pytest.raises(AssertionError, match="gbac differs"):
+        mod.gbac("prod")

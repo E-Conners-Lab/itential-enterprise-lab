@@ -241,6 +241,21 @@
   no_log: true
   when: device_source | default('netbox') == 'clab'
 
+# control-plane Studio (owner decision 2026-11-28): the builder group joins the lab inventories at creation, because
+# Inventory Manager cannot add a group later. It exists only after svc-studio's first login (make studio-access), so a
+# replay before that creates the inventories without it (make studio-access RECREATE_INVENTORIES=1 and a replay fix it).
+- name: The Studio builder group, if it exists yet
+  ansible.builtin.uri:
+    url: "{{ platform_local }}/authorization/groups?limit=100"
+    headers: {Cookie: "{{ login.cookies_string }}"}
+  register: pa_groups
+
+- name: Production's inventory groups besides admin_group (the MCP server's; Studio's only once it exists)
+  ansible.builtin.set_fact:
+    pa_prod_groups: >-
+      {{ [mcp_access.group] + ([studio_access.group] if studio_access is defined
+         and studio_access.group in pa_groups.json.results | map(attribute='name') else []) }}
+
 - name: Inventory exists?
   ansible.builtin.uri:
     url: "{{ platform_local }}/inventory_manager/v1/inventories/{{ stack.inventory }}"
@@ -260,7 +275,7 @@
       # production: admin_group and the production MCP server's group, from creation, because 6.6.0's Inventory Manager
       # cannot add a group to an existing inventory (ADR 0083; tasks/mcp-access.yml makes the group at the start of the
       # replay); dev sets inventory_groups and adds copilot-builders (ADR 0055 group rule, ADR 0063)
-      groups: "{{ inventory_groups | default(['admin_group'] + ([] if dev_overlay | default(false) | bool else [mcp_access.group])) }}"
+      groups: "{{ inventory_groups | default(['admin_group'] + ([] if dev_overlay | default(false) | bool else pa_prod_groups)) }}"
       createBrokerActions: true
       defaultClusterId: "{{ stack.gateway5_cluster_id }}"
     status_code: [200, 201]
@@ -347,7 +362,7 @@
     body:
       name: "{{ stack.host_inventory }}"
       description: "Lab Ubuntu hosts from NetBox for Gateway 5 (ansible/playbooks/itential.yml, PID S4d.6)"
-      groups: "{{ inventory_groups | default(['admin_group'] + ([] if dev_overlay | default(false) | bool else [mcp_access.group])) }}"
+      groups: "{{ inventory_groups | default(['admin_group'] + ([] if dev_overlay | default(false) | bool else pa_prod_groups)) }}"
       createBrokerActions: false
       defaultClusterId: "{{ stack.gateway5_cluster_id }}"
     status_code: [200, 201]

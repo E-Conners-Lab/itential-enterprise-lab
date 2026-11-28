@@ -327,7 +327,7 @@ def test_inventories_are_created_with_the_group_and_recreated_only_on_request() 
     assets = (TASKS / "platform-assets.yml").read_text()
     default = (
         "groups: \"{{ inventory_groups | default(['admin_group'] + ([] if dev_overlay | default(false) | bool"
-        ' else [mcp_access.group])) }}"'
+        ' else pa_prod_groups)) }}"'
     )
     assert assets.count(default) == 2, (
         "both lab inventories, on production's defaults (the dev overlay sets its own)"
