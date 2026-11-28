@@ -17,7 +17,27 @@
 # in B1, by the proxy's content-vetted run grants - not by this role.
 prod:
   group: studio-builders
-  builtin: []
+  # Gateway Manager filters gateways and services by group AND by its own built-in roles (group-based access on top
+  # of RBAC): with only the custom role, getGateways answered 200 with 0 gateways even with the group on the Gateway5
+  # cluster (2026-11-28, make studio-gateway-access). The owner accepted these two that day. service:run lets the
+  # account run any service its group can see on the cluster; "show commands only" stays the workflow's own guard.
+  builtin:
+    - {provenance: GatewayManager, name: "gateway:read"}
+    - {provenance: GatewayManager, name: "service:run"}
+  # The methods those two bring, as "<provenance>/<name>", measured with make studio-role-check after studio-access
+  # applies them. The role check holds the account to the custom methods plus these, exactly.
+  # Measured 2026-11-28 (whoami held 50 = 42 custom + these 8). sendConfig pushes configuration to devices; the owner
+  # accepted it for this personal lab, where approving each Session B command is the control (runCode and sendCommand
+  # already allow device changes).
+  builtin_methods:
+    - GatewayManager/exportConfiguration
+    - GatewayManager/exportConfigurationYaml
+    - GatewayManager/getDeviceHealth
+    - GatewayManager/getGatewayById
+    - GatewayManager/inspectCluster
+    - GatewayManager/runService
+    - GatewayManager/sendConfig
+    - GatewayManager/validateDocument
   # exact method names, no globs
   custom:
     - name: studio-build
@@ -86,3 +106,7 @@ prod:
     - {provenance: Authorization, name: "*"}
     - {provenance: ConfigurationManager, name: "*"}
     - {provenance: MOP, name: "*"}
+  # Exact keys exempt from the deny list above; each must also be in builtin (the shared task fails otherwise).
+  # service:run is the one *:run role the owner accepted (2026-11-28): Gateway5 services need it with gateway:read.
+  deny_except:
+    - {provenance: GatewayManager, name: "service:run"}

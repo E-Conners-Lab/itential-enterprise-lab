@@ -77,10 +77,14 @@
       ansible.builtin.assert:
         that:
           - sta_oracle.group == studio_group
-          - sta_oracle.builtin | length == 0
+          - >-
+            sta_oracle.builtin | map(attribute='provenance') | zip(sta_oracle.builtin | map(attribute='name'))
+            | map('join', '/') | list == ['GatewayManager/gateway:read', 'GatewayManager/service:run']
           - sta_oracle.custom | map(attribute='name') | reject('match', 'studio-') | list | length == 0
           - sta_oracle.custom | map(attribute='methods') | flatten | map(attribute='name') | select('search', '[*]') | list | length == 0
-        fail_msg: "itential/studio/roles.yaml names another group, a built-in role, a non-studio custom role or a method glob"
+        fail_msg: >-
+          itential/studio/roles.yaml names another group, a built-in role other than gateway:read and service:run,
+          a non-studio custom role or a method glob
         quiet: true
 
     - name: Every role, page by page

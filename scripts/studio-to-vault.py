@@ -50,7 +50,7 @@ ROLE = "studio-proxy"
 # the lab-admin login may write only itential-* policies (vault-prod-config.yml lab_admin_policy)
 POLICY = "itential-studio-proxy"
 CLIENT_HOST = "mac-mini"
-SECRET_ID_TTL = 30 * 24 * 3600  # role maximum: control-plane lean B1 (owner decision 2026-11-28)
+SECRET_ID_TTL = 2_592_000  # 30 days, the role maximum: control-plane lean B1 (owner decision 2026-11-28)
 PROBE_SECRET_ID = {"ttl": 600, "num_uses": 1}  # this script's own checks stay single-use and short
 TOKEN_TTL, TOKEN_MAX_TTL = 300, 600
 REFUSED_PROBE = "services/netbox"  # a path the role must not read
@@ -177,6 +177,11 @@ ROLE_ALLOWED_PROBES = [
     ("GET", "/operations-manager/jobs?limit=1", None),
     ("GET", "/integrations", None),
 ]
+# (path, list key): must answer 200 with at least one entry. Gateway Manager answers 200 with nothing when the group
+# lacks its built-in roles or the cluster, so a 200 alone proves nothing here (2026-11-28).
+ROLE_VISIBLE_PROBES = [
+    ("/gateway_manager/v1/gateways", "results"),
+]
 ROLE_REFUSED_PROBES = [  # (method, path, body, the method it exercises)
     ("POST", "/configuration_manager/devices/studio-role-check-absent/configuration", {"config": "! studio role check"},
      "ConfigurationManager.applyDeviceConfig"),
@@ -195,7 +200,8 @@ REFUSED = (401, 403)
 
 def _oracle_methods() -> set[str]:
     oracle = yaml.safe_load((ROOT / "itential" / "studio" / "roles.yaml").read_text())["prod"]
-    return {f"{m['provenance']}/{m['name']}" for role in oracle["custom"] for m in role["methods"]}
+    custom = {f"{m['provenance']}/{m['name']}" for role in oracle["custom"] for m in role["methods"]}
+    return custom | set(oracle["builtin_methods"])  # what gateway:read and service:run bring, measured
 
 
 def role_check() -> int:
@@ -227,6 +233,13 @@ def role_check() -> int:
             print(f"  allowed? {method} {path.split('?')[0]}: {s} (want 200)")
             if s != 200:
                 failures.append(f"{method} {path} answered {s}, want 200")
+        for path, key in ROLE_VISIBLE_PROBES:
+            s, raw = _platform("GET", path, token)
+            found = json.loads(raw or b"{}").get(key) if s == 200 else None
+            count = len(found) if isinstance(found, list) else 0
+            print(f"  visible? GET {path}: {s}, {count} found (want 200, at least 1)")
+            if s != 200 or count == 0:
+                failures.append(f"{path} answered {s} with {count} {key}: Gateway5 is not visible to svc-studio")
         for method, path, body, name in ROLE_REFUSED_PROBES:
             s, _ = _platform(method, path, token, body)
             print(f"  refused? {name}: {s} (want 401/403)")

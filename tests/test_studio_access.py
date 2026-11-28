@@ -74,10 +74,19 @@ def _narrow_methods() -> set[str]:
     return {f"{m['provenance']}/{m['name']}" for role in prod["custom"] for m in role["methods"]}
 
 
+# Gateway Manager filters gateways and services by group AND by its own built-in roles (group-based access on top of
+# RBAC): the custom role's getGateways answered 200 with 0 gateways even with the group on the cluster (2026-11-28).
+# The owner accepted these two built-ins that day; written here independently of the oracle.
+GATEWAY_BUILTINS = [
+    {"provenance": "GatewayManager", "name": "gateway:read"},
+    {"provenance": "GatewayManager", "name": "service:run"},
+]
+
+
 def test_the_oracle_is_one_custom_role_with_exactly_the_b0_include_list() -> None:
     prod = yaml.safe_load(ROLES.read_text())["prod"]
-    assert set(prod) == {"group", "builtin", "custom", "deny"}
-    assert prod["group"] == "studio-builders" and prod["builtin"] == []
+    assert set(prod) == {"group", "builtin", "builtin_methods", "custom", "deny", "deny_except"}
+    assert prod["group"] == "studio-builders" and prod["builtin"] == GATEWAY_BUILTINS
     assert [r["name"] for r in prod["custom"]] == ["studio-build"]
     assert _narrow_methods() == NARROW
     assert not any("*" in m for m in _narrow_methods()), "exact names, no globs"
@@ -141,9 +150,9 @@ def test_the_password_goes_to_a_600_file_outside_the_repo_never_to_dot_env() -> 
     assert any("realpath" in c for c in guard["ansible.builtin.assert"]["that"])
 
 
-def test_the_vault_script_reads_one_path_from_one_machine_with_single_use_secret_ids() -> (
-    None
-):
+def test_the_vault_script_reads_one_path_from_one_machine_with_bound_secret_ids() -> None:
+    """Lean B1 (owner, 2026-11-28): the client's secret ids last up to 30 days and are reusable, but only from the
+    mini's address; the script's own probes stay single-use and short."""
     c = _constants()
     assert (
         c["SECRET_PATH"] == "studio/svc-studio"
@@ -151,10 +160,11 @@ def test_the_vault_script_reads_one_path_from_one_machine_with_single_use_secret
         and c["POLICY"] == "itential-studio-proxy"  # lab-admin writes only itential-* policies
     )
     assert c["CLIENT_HOST"] == "mac-mini"
-    assert c["SECRET_ID_TTL"] <= 600 and c["TOKEN_MAX_TTL"] <= 600
+    assert c["SECRET_ID_TTL"] <= 30 * 24 * 3600 and c["TOKEN_MAX_TTL"] <= 600
+    assert c["PROBE_SECRET_ID"] == {"ttl": 600, "num_uses": 1}
     text = SCRIPT.read_text()
     for field in (
-        '"secret_id_num_uses": 1',
+        '"secret_id_num_uses": 0',  # reusable only because the next two bind it to the mini
         '"secret_id_bound_cidrs": [cidr]',
         '"token_bound_cidrs": [cidr]',
         '"token_policies": [POLICY]',
@@ -301,3 +311,90 @@ def test_the_role_check_probes_are_refusal_safe_and_cover_the_dangerous_methods(
     for leak in ("print(creds", "print(token", "print(raw"):
         assert leak not in body, leak
     del spec
+
+
+GATEWAY_PLAY = ROOT / "ansible" / "playbooks" / "studio-gateway-access.yml"
+
+
+def _uri_tasks(play: Path) -> list[dict]:
+    doc = yaml.safe_load(play.read_text())
+    return [t["ansible.builtin.uri"] for t in doc[0]["tasks"] if "ansible.builtin.uri" in t]
+
+
+def test_gateway_access_writes_only_the_group_on_the_gateway5_cluster() -> None:
+    """Least privilege: one PUT on the cluster, the six fields read back, the group appended; no service group,
+    inventory or agent write (the cluster's default service group takes the cluster's groups by itself)."""
+    writes = [
+        u
+        for u in _uri_tasks(GATEWAY_PLAY)
+        if u.get("method", "GET") in {"PUT", "PATCH", "POST", "DELETE"} and not u["url"].endswith(("/login", "/logout"))
+    ]
+    assert len(writes) == 1
+    (put,) = writes
+    assert put["method"] == "PUT" and "gateway_manager/v1/gateways/" in put["url"]
+    payload = put["body"]["payload"]
+    assert set(payload) == {"cluster_id", "enabled", "readonly", "description", "certificates", "groups"}
+    assert "studio_group" in payload["groups"] and "item.groups" in payload["groups"]
+
+
+def test_gateway_access_targets_only_the_gateway5_cluster_and_proves_it() -> None:
+    text = GATEWAY_PLAY.read_text()
+    assert "stack.gateway5_cluster_id" in text
+    assert "inventory_manager/v1/inventories/" not in text  # inventories are reported, never changed
+    assert "ansible.builtin.assert" in text and "gw_missing" in text and "default_sg_missing" in text
+
+
+def test_gateway_access_names_the_same_group_as_studio_access() -> None:
+    group = yaml.safe_load(PLAY.read_text())[0]["vars"]["studio_group"]
+    assert yaml.safe_load(GATEWAY_PLAY.read_text())[0]["vars"]["studio_group"] == group == "studio-builders"
+
+
+def test_the_make_target_runs_the_gateway_play() -> None:
+    makefile = (ROOT / "Makefile").read_text()
+    assert "studio-gateway-access:" in makefile and "playbooks/studio-gateway-access.yml" in makefile
+
+
+def test_the_built_in_roles_bring_only_gateway_manager_reads_and_runs() -> None:
+    """builtin_methods is what the two built-ins measured on the Platform (make studio-role-check); the role check holds
+    the account to the custom methods plus these, exactly."""
+    prod = yaml.safe_load(ROLES.read_text())["prod"]
+    for key in prod["builtin_methods"]:
+        provenance, name = key.split("/", 1)
+        assert provenance == "GatewayManager", key
+        assert "admin" not in name.lower(), key
+        assert not name.startswith(("create", "update", "delete", "apply", "push", "set", "import", "add", "remove")), key
+
+
+def test_studio_access_allows_exactly_the_two_gateway_built_ins() -> None:
+    tasks = yaml.safe_load(PLAY.read_text())[0]["tasks"]
+    check = next(x for x in tasks if x["name"].startswith("The oracle names studio-builders"))
+    that = "\n".join(check["ansible.builtin.assert"]["that"])
+    assert "sta_oracle.builtin | length == 0" not in that
+    assert "['GatewayManager/gateway:read', 'GatewayManager/service:run']" in that
+
+
+def test_the_role_check_counts_the_built_ins_and_proves_gateway5_is_visible() -> None:
+    text = SCRIPT.read_text()
+    oracle_fn = text.split("def _oracle_methods()", 1)[1].split("\ndef ", 1)[0]
+    assert 'oracle["builtin_methods"]' in oracle_fn
+    body = text.split("def role_check()", 1)[1].split("\ndef ", 1)[0]
+    assert "ROLE_VISIBLE_PROBES" in body
+    tree = ast.parse(text)
+    visible = next(
+        ast.literal_eval(n.value) for n in tree.body
+        if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "ROLE_VISIBLE_PROBES"
+    )
+    assert ("/gateway_manager/v1/gateways", "results") in visible
+
+
+def test_the_deny_list_keeps_run_roles_out_but_the_one_approved_exception() -> None:
+    prod = yaml.safe_load(ROLES.read_text())["prod"]
+    deny = {f"{d['provenance']}/{d['name']}" for d in prod["deny"]}
+    assert "*/*:run" in deny, "every other *:run role stays denied"
+    assert [f"{d['provenance']}/{d['name']}" for d in prod["deny_except"]] == ["GatewayManager/service:run"]
+
+
+def test_the_shared_task_exempts_only_listed_built_ins_by_exact_key() -> None:
+    task = (ROOT / "ansible" / "playbooks" / "tasks" / "ldap-service-account.yml").read_text()
+    assert "reject('in', deny_except)" in task
+    assert "deny_except | difference(oracle_keys)" in task  # an exception the oracle does not also name fails

@@ -349,9 +349,11 @@ mcp-access: ## svc-mcp on production: LDAP user, mcp-builders group, its access 
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/mcp-access.yml $(if $(RECREATE_INVENTORIES),-e mcp_recreate_inventories=true,)
 
 # control-plane Studio B0 (its PID Amendment v3.1): svc-studio, the account Studio pick builds log in as
-.PHONY: studio-access studio-vault studio-vault-role studio-disable studio-enable studio-login-check studio-role-check
+.PHONY: studio-access studio-gateway-access studio-vault studio-vault-role studio-disable studio-enable studio-login-check studio-role-check
 studio-access: ## svc-studio on production: LDAP user, studio-builders group; password to a 600 file outside the repo
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-access.yml
+studio-gateway-access: ## svc-studio's group on the Gateway5 cluster (builds reach devices); inventories reported only
+	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-gateway-access.yml
 
 studio-vault: ## svc-studio's password into production's Vault + AppRole studio-proxy (make vault-login first; ROTATE=1)
 	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
