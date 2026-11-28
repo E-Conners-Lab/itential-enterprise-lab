@@ -11,8 +11,10 @@ AppRole that may read it (`make studio-vault`, after `make studio-access` and `m
 2. Writes it to lab/studio/svc-studio (cas 0: only if nothing is there; --rotate replaces the current version).
    studio/* is under no reader's policy, so neither the Platform nor the Gateway can resolve it.
 3. Policy itential-studio-proxy (the lab-admin login writes only itential-* policies): read on that one path. AppRole studio-proxy: that policy only; its secret IDs and tokens work
-   only from the Mac mini's address (topology/ipam.yaml home_lan.mcp_clients), a secret ID is single use and lives 10
-   minutes, a token 5 (10 at most).
+   only from the Mac mini's address (topology/ipam.yaml home_lan.mcp_clients); a token lives 5 minutes (10 at most).
+   The role allows secret IDs of up to 30 days and unlimited uses, for control-plane's lean B1 studio client, which
+   keeps one in a 0600 file in the owner's home (`studio approle-renew`, owner decision 2026-11-28). This script's own
+   probes mint single-use, 10-minute secret IDs.
 4. Proves it from here: a fresh secret ID logs in, reads the path (200) and is refused another (403).
 5. Deletes the file. From then on the password is in Vault only.
 Nothing secret is printed, written elsewhere, or put in argv. Token: production's administrator token (make vault-login).
@@ -48,7 +50,8 @@ ROLE = "studio-proxy"
 # the lab-admin login may write only itential-* policies (vault-prod-config.yml lab_admin_policy)
 POLICY = "itential-studio-proxy"
 CLIENT_HOST = "mac-mini"
-SECRET_ID_TTL = 600
+SECRET_ID_TTL = 30 * 24 * 3600  # role maximum: control-plane lean B1 (owner decision 2026-11-28)
+PROBE_SECRET_ID = {"ttl": 600, "num_uses": 1}  # this script's own checks stay single-use and short
 TOKEN_TTL, TOKEN_MAX_TTL = 300, 600
 REFUSED_PROBE = "services/netbox"  # a path the role must not read
 
@@ -110,7 +113,7 @@ def _stored_creds() -> dict | None:
     addr, tok = dk.VAULT["prod"]["url"], dk.token("prod")
     mount, approle = vault["kv_mount"], vault["approle_mount"]
     s1, role_id = call(addr, tok, "GET", f"auth/{approle}/role/{ROLE}/role-id")
-    s2, secret = call(addr, tok, "POST", f"auth/{approle}/role/{ROLE}/secret-id", {})
+    s2, secret = call(addr, tok, "POST", f"auth/{approle}/role/{ROLE}/secret-id", PROBE_SECRET_ID)
     s3, login = call(addr, None, "POST", f"auth/{approle}/login",
                      {"role_id": role_id.get("data", {}).get("role_id", ""),
                       "secret_id": secret.get("data", {}).get("secret_id", "")})
@@ -303,7 +306,7 @@ def main(argv: list[str]) -> int:
                     "token_max_ttl": TOKEN_MAX_TTL,
                     "token_bound_cidrs": [cidr],
                     "secret_id_ttl": SECRET_ID_TTL,
-                    "secret_id_num_uses": 1,
+                    "secret_id_num_uses": 0,
                     "secret_id_bound_cidrs": [cidr],
                     "bind_secret_id": True,
                 },
@@ -320,7 +323,7 @@ def main(argv: list[str]) -> int:
 
     # 4. prove it from here: one fresh single-use secret ID, a login, one allowed read and one refused read
     s1, role_id = call(addr, tok, "GET", f"auth/{approle}/role/{ROLE}/role-id")
-    s2, secret = call(addr, tok, "POST", f"auth/{approle}/role/{ROLE}/secret-id", {})
+    s2, secret = call(addr, tok, "POST", f"auth/{approle}/role/{ROLE}/secret-id", PROBE_SECRET_ID)
     s3, login = call(
         addr,
         None,
