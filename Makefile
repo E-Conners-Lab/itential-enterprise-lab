@@ -349,7 +349,7 @@ mcp-access: ## svc-mcp on production: LDAP user, mcp-builders group, its access 
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/mcp-access.yml $(if $(RECREATE_INVENTORIES),-e mcp_recreate_inventories=true,)
 
 # control-plane Studio B0 (its PID Amendment v3.1): svc-studio, the account Studio pick builds log in as
-.PHONY: studio-access studio-vault studio-vault-role studio-disable studio-enable studio-login-check studio-role-check
+.PHONY: studio-access studio-vault studio-vault-role studio-disable studio-enable studio-login-check studio-role-check studio-gate-cert
 studio-access: ## svc-studio on production: builder without administration, studio-builders on the lab's objects; password to a 600 file outside the repo (RECREATE_INVENTORIES=1, then replay)
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-access.yml $(if $(RECREATE_INVENTORIES),-e studio_recreate_inventories=true,)
 
@@ -375,6 +375,9 @@ studio-login-check: ## Does svc-studio's stored password log in? Status only (ma
 studio-role-check: ## Is svc-studio a builder without administration that sees Gateway5? Its own whoami + safe refusal probes (make vault-login first)
 	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
 	.venv/bin/python scripts/studio-to-vault.py --role-check
+
+studio-gate-cert: ## The Studio write gate certificate (studio-gate.lab.internal, 90 days) from lab-ca; PEMs to a 600 folder outside the repo for the gate install
+	cd ansible && ansible-playbook -i localhost, playbooks/studio-gate-cert.yml
 
 # A prompt-only change: PATCH prompt.instructions on agents that already exist, touching no tool
 # binding (itential/agents/push.py). `make phase-flowai` is still the path after a workflow import,
