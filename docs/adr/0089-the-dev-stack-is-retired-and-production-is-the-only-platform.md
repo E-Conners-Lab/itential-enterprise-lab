@@ -93,8 +93,9 @@ server with both VMs off:
 - **GitHub:** measured 2026-11-30 (`gh api repos/E-Conners-Lab/cloud-devops-pipeline/keys`), the repository holds only
   the `itential-gateway-prod` and `itential-gateway-cloud` deploy keys. The dev tier's key is already gone.
 - **The owner still has to:**
-  1. Confirm in AWS IAM that `itential-terraform` holds only production's access key. ADR 0070 step 6 deleted the dev
-     tier's key; this checks that nothing else is left.
+  1. ~~Confirm in AWS IAM that `itential-terraform` holds only production's access key.~~ **Done 2026-12-01:** it holds
+     only production's key. ADR 0070 step 6 had deleted the dev tier's key; its leftover description tag, pointing at the
+     dev Vault's `lab/data/aws/terraform`, was removed with `untag-user`.
   2. Delete the NetBox user `itential-dev` and its view-only token (`NETBOX_DEV_RO_TOKEN`, made by
      `netbox-token-dev.yml`). It is a working credential for production NetBox, and its only consumer is deleted.
   3. Clean up the tofu state on the workstation that holds it (ADR 0029). Do this before pulling this change, while the
