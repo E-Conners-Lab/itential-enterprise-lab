@@ -9,7 +9,7 @@ SHELL := /bin/bash
 # itential and flowai left the list with the dev stack they built since ADR 0063 (ADR 0089); production is platform-ha2.
 PHASES := oob-network platform network-topology observability platform-ha2 config-secrets-code identity ddi containerlab firewall-track
 
-.PHONY: help bootstrap lint test up verify mcp-access mcp-enrol mcp-wrap mcp-revoke mcp-check vault-mcp-tokens vault-mcp-setup vault-design-lab design-lab-enrol design-lab-wrap design-lab-revoke design-lab-check platform-ha2-tools vault-dev vault vault-status vault-init vault-unseal vault-config vault-snapshot vault-revoke-root vault-admin-user vault-login vault-logout vault-cutover aws-key deploy-key edge-account edge-account-line knowledge-token knowledge-pull-token knowledge-mcp-secret netops-knowledge discover netbox-enrich tokens agents-push observability-refresh plan-oob plan-platform plan-platform-ha2 \
+.PHONY: help bootstrap lint test up verify mcp-access mcp-enrol mcp-wrap mcp-revoke mcp-check vault-mcp-tokens vault-mcp-setup platform-ha2-tools vault-dev vault vault-status vault-init vault-unseal vault-config vault-snapshot vault-revoke-root vault-admin-user vault-login vault-logout vault-cutover aws-key deploy-key edge-account edge-account-line knowledge-token knowledge-pull-token knowledge-mcp-secret netops-knowledge discover netbox-enrich tokens agents-push observability-refresh plan-oob plan-platform plan-platform-ha2 \
 	netbox-token-dev clab-dev dev-stack dev-retired phase-itential phase-flowai prod-snapshot copilot-prod $(addprefix phase-,$(PHASES))
 
 help: ## Show targets
@@ -205,6 +205,7 @@ vault-mcp-tokens: ## Production Vault, the MCP server's part only (ADR 0083): cl
 # ADR 0092: the separate design-lab project's Vault access - one policy over lab/design-lab/ (its _platform/ branch
 # read-only) and one AppRole per client Mac, proven from this Mac. Then each Mac the owner chooses is enrolled with
 # design-lab-enrol (on that Mac) or design-lab-wrap + scripts/design-lab-client.sh unwrap (the MCP pattern, ADR 0083).
+.PHONY: vault-design-lab design-lab-enrol design-lab-wrap design-lab-revoke design-lab-check
 vault-design-lab: ## Production Vault, design-lab's part only (ADR 0092): its policy and one AppRole per client Mac, proven from here
 	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
 	$(load_env) if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then export VAULT_TOKEN=$$(tr -d '\n' < $(VAULT_ADMIN_FILE)); fi; \
