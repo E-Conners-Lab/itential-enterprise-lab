@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Managed by ansible/playbooks/platform-ha2-gateway.yml (ADR 0090). Do not edit.
+# Gateway 5's netsdk services carry the pex that runs them in the cluster store, and the server (musl image) and the
+# runner (glibc image) both write it: last writer wins. The server rewrites it every time it reconnects to Gateway
+# Manager, which a Platform restart causes, and every send-command then fails on the runner with
+# "netsdk-musl-linux-amd64.pex: No such file or directory" (runbook 08). Restarting the runner re-registers its pex.
+#
+# gateway5-pex-guard.timer runs this every minute; run it by hand only through `systemctl start gateway5-pex-guard`,
+# which never runs two at once. It restarts the runner only when all of these hold:
+#   - the key names a pex other than the runner's at two checks in a row (the play and tasks/gateway-vault.yml
+#     restart the server and then the runner themselves; the second sighting keeps this from racing them);
+#   - no terraform is running in the runner (a restart would cut a terraform-run apply short);
+#   - fewer than MAX_RESTARTS restarts were tried for this flip, and RETRY_AFTER seconds have passed since the last,
+#     doubled for each one already tried. Past MAX_RESTARTS it stops, logs an error and fails every check until the
+#     key names the runner's pex again.
+# The key naming the runner's pex clears the state. An empty or absent key changes nothing. It reads one key and holds
+# no secret: the cluster's etcd has no authentication (gateway.compose.yml.j2). Logs reach the journal with a syslog
+# priority prefix: journalctl -t gateway5-pex-guard.
+set -euo pipefail
+
+KEY='gateway/{{ gateway.cluster_id }}/netsdk/v1/metadata/pexFilename'
+RUNNER_PEX='{{ gateway.runner_pex }}'
+ENDPOINT='127.0.0.1:{{ gateway.etcd_port }}'
+ETCD=etcd
+RUNNER=gateway5-runner
+RETRY_AFTER=300
+MAX_RESTARTS=3
+STATE="${STATE_DIRECTORY:-/var/lib/gateway5-pex-guard}"
+SEEN="$STATE/seen"         # the time of the first check that saw the current flip
+RESTARTS="$STATE/restarts" # one line per restart tried for the current flip, the time it was tried
+
+# 3 err, 4 warning, 5 notice, 6 info
+log() { printf '<%s>%s\n' "$1" "$2"; }
+tried() { if [ -f "$RESTARTS" ]; then grep -c '^[0-9][0-9]*$' "$RESTARTS" || true; else echo 0; fi; }
+last_tried() { if [ -f "$RESTARTS" ]; then grep '^[0-9][0-9]*$' "$RESTARTS" | tail -n 1 || true; fi; }
+
+if ! raw=$(docker exec "$ETCD" etcdctl --endpoints="$ENDPOINT" --dial-timeout=5s --command-timeout=10s \
+  get --print-value-only "$KEY"); then
+  log 3 "cannot read $KEY from the $ETCD container; nothing changed"
+  exit 1
+fi
+# the file name alone, whether the store holds a name or an absolute path, quoted or not
+pex=${raw%%$'\n'*}
+pex=$(printf '%s' "$pex" | tr -d '"[:space:]')
+pex=${pex##*/}
+
+if [ -z "$pex" ]; then
+  log 5 "$KEY is empty or absent; nothing to compare"
+  exit 0
+fi
+
+if [ "$pex" = "$RUNNER_PEX" ]; then
+  if [ -e "$SEEN" ]; then
+    log 5 "$KEY names the runner's $RUNNER_PEX again after $(tried) restart(s) of $RUNNER; state cleared"
+    rm -f "$SEEN" "$RESTARTS"
+  fi
+  exit 0
+fi
+
+mkdir -p "$STATE"
+now=$(date +%s)
+if [ ! -e "$SEEN" ]; then
+  echo "$now" >"$SEEN"
+  log 4 "$KEY names $pex, not the runner's $RUNNER_PEX; $RUNNER is restarted if the next check still sees it"
+  exit 0
+fi
+
+n=$(tried)
+if [ "$n" -ge "$MAX_RESTARTS" ]; then
+  log 3 "$KEY still names $pex after $n restarts of $RUNNER; no more restarts until it names $RUNNER_PEX (runbook 08)"
+  exit 1
+fi
+if [ "$n" -gt 0 ]; then
+  last=$(last_tried)
+  wait=$((RETRY_AFTER * (1 << (n - 1))))
+  if [ $((now - ${last:-0})) -lt "$wait" ]; then
+    log 6 "$KEY still names $pex; restart $((n + 1)) of $MAX_RESTARTS in $((wait - (now - ${last:-0})))s"
+    exit 0
+  fi
+fi
+
+if docker top "$RUNNER" -o pid,comm 2>/dev/null |
+  awk 'NR > 1 && ($2 == "terraform" || $2 == "tofu") { found = 1 } END { exit (found ? 0 : 1) }'; then
+  log 4 "$KEY names $pex, but terraform is running in $RUNNER; the restart waits for the next check"
+  exit 0
+fi
+
+# recorded before the restart, so a restart that fails still counts and still backs off
+echo "$now" >>"$RESTARTS"
+if ! docker restart "$RUNNER" >/dev/null; then
+  log 3 "docker restart $RUNNER failed (attempt $((n + 1)) of $MAX_RESTARTS)"
+  exit 1
+fi
+log 4 "restarted $RUNNER: $KEY named $pex, not $RUNNER_PEX (restart $((n + 1)) of $MAX_RESTARTS for this flip)"

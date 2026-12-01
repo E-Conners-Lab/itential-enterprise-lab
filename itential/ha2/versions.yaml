@@ -98,6 +98,10 @@ gateway:
   cluster_id: lab # the same Gateway 5 cluster id the dev-stack registers (itential/versions.yaml stack)
   grpc_port: 50051
   etcd_port: 2379
+  # ADR 0090: the netsdk pex the glibc runner's image carries. The server (musl image) and the runner both write their
+  # own pex into the store key gateway/<cluster_id>/netsdk/v1/metadata/pexFilename, last writer wins, and
+  # gateway5-pex-guard restarts the runner when the key names any other pex
+  runner_pex: netsdk-glibc-linux-amd64.pex
 
 # The interim directory: the same osixia/openldap image, the same upstream LDIF (itential/ldap/openldap.ldif)
 # and the same adapter settings the dev-stack uses, on tools-01 rather than as a Compose service beside the

@@ -220,6 +220,9 @@ c5() {
   api -X POST "${P}/gateway_manager/v1/services/run" -d '{"serviceName":"send-command","clusterId":"lab","params":{"commands":["show version"]},"inventory":[{"inventory":"lab","nodeNames":["br1-sw01"]}]}' \
     | ${PY} -c 'import sys,json;d=json.load(sys.stdin);r=(d.get("result") or {}).get("results") or [];assert r and r[0].get("success"),json.dumps(d)[:300]' \
     || { echo "a live send-command through Gateway 5 failed"; errs=1; }
+  # ADR 0090: the guard that puts that store right between runs of the gateway play is installed and its timer runs
+  $SSH "ubuntu@$(host iag-01)" "systemctl is-active gateway5-pex-guard.timer" 2>/dev/null | grep -qx active \
+    || { echo "gateway5-pex-guard.timer is not active on iag-01"; errs=1; }
   # the devices Configuration Manager sees come through the Device Broker from the inventory, which comes from
   # NetBox: the second source is NetBox's own count of active network devices with a management address
   local devs want
