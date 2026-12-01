@@ -1,0 +1,30 @@
+---
+# ADR 0088 step 13 (one-off, not committed): render iap-02 compose file only. No container is started and no Vault
+# secret ID is issued, so a later manual start of the parked standby runs 6.7.0 (ADR 0055: never run the play on it).
+- name: Render the parked standby compose file
+  hosts: iap-02
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../../itential/ha2/versions.yaml
+    - ../../itential/versions.yaml
+  vars:
+    ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null
+    dir: /opt/itential
+    ip: "{{ (vms | selectattr('name', 'equalto', inventory_hostname) | first).ip }}"
+    mongo_members: "{{ vms | selectattr('role', 'equalto', 'mongodb') | map(attribute='name') | list }}"
+    # the Platform's ioredis client takes the Sentinel list as JSON (the variable names were measured in the
+    # 6.5.2 image: server/core/Configuration/model.js)
+    sentinels_json: >-
+      {{ vms | selectattr('role', 'equalto', 'redis')
+         | map(attribute='ip') | map('regex_replace', '^(.*)$', '{"host": "\1", "port": ' ~ redis.sentinel_port | string ~ '}')
+         | join(', ') | regex_replace('^(.*)$', '[\1]') }}
+    enc_key: "{{ lookup('ansible.builtin.env', 'ITENTIAL_ENCRYPTION_KEY') }}"
+  tasks:
+    - name: Compose file (render only)
+      ansible.builtin.template:
+        src: ../../itential/ha2/platform.compose.yml.j2
+        dest: "{{ dir }}/docker-compose.yml"
+        owner: ubuntu
+        group: ubuntu
+        mode: "0644"

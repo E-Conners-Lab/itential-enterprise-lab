@@ -1,0 +1,129 @@
+---
+# control-plane Studio (its PID Amendment v3.1): svc-studio on production, the account the Studio pick builds log in to
+# the Platform as (`make studio-access`). The same shared task svc-copilot, svc-netclaw and svc-mcp use.
+#
+# What it writes, and nothing else:
+#  - the svc-studio entry and the studio-builders group in production's directory (tools-01), the account's first login
+#    and the group's assignedRoles: every role but administration (itential/studio/roles.yaml, an exclude half like
+#    svc-mcp's; owner decision 2026-11-28: a builder, so the builds can do what the Studio cards recommend)
+#  - the group on what the plays made: the Gateway5 cluster, the plays' agents and their project, gbac on the plays'
+#    automations, and the lab inventories only with RECREATE_INVENTORIES=1 (tasks/studio-object-access.yml)
+#  - the password to a mode-600 file OUTSIDE this repo (studio_env_file), never to .env: `make studio-vault` moves it
+#    into production's Vault (lab/studio/svc-studio) and deletes the file
+- name: The svc-studio account on production (builder without administration)
+  hosts: ha2-platform[0]
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../../itential/ha2/versions.yaml
+    - ../../itential/versions.yaml
+  vars:
+    ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null
+    # production login, exactly as mcp-access.yml reaches the Platform
+    platform_local: "http://{{ (vms | selectattr('name', 'equalto', inventory_hostname) | first).ip }}:{{ platform.http_port }}"
+    admin_user: "{{ platform.admin_user }}"
+    admin_pw: "{{ lookup('ansible.builtin.env', 'ITENTIAL_ADMIN_PASSWORD') }}"
+    studio_user: svc-studio
+    studio_group: studio-builders
+    studio_password_env: SVC_STUDIO_PROD_PASSWORD
+    studio_env_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.config/itential-enterprise-lab/studio"
+    studio_env_file: "{{ studio_env_dir }}/svc-studio.env"
+    sta_oracle: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../../itential/studio/roles.yaml') | from_yaml).prod }}"
+  tasks:
+    - name: The password file lives outside the repo
+      ansible.builtin.assert:
+        that:
+          - not (studio_env_file | realpath).startswith((playbook_dir ~ '/../..') | realpath ~ '/')
+          - lookup('ansible.builtin.env', 'HOME') | length > 0
+        fail_msg: "{{ studio_env_file }} is inside the repo or HOME is unset"
+        quiet: true
+
+    # tasks/ldap-service-account.yml persists the password with lineinfile create: false, so the file must exist first
+    - name: Its folder (700) and the file (600), made before anything is written to it
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: "{{ item.state }}"
+        mode: "{{ item.mode }}"
+        modification_time: preserve
+        access_time: preserve
+      loop:
+        - {path: "{{ studio_env_dir }}", state: directory, mode: "0700"}
+        - {path: "{{ studio_env_file }}", state: touch, mode: "0600"}
+      loop_control:
+        label: "{{ item.path }}"
+      delegate_to: localhost
+      become: false
+
+    - name: Log in as {{ admin_user }}
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/login"
+        method: POST
+        body_format: json
+        body: {username: "{{ admin_user }}", password: "{{ admin_pw }}"}
+        status_code: 200
+      register: login
+      no_log: true
+
+    - name: The directory answers on tools-01
+      ansible.builtin.wait_for:
+        host: "{{ (vms | selectattr('role', 'equalto', 'tools') | first).ip }}"
+        port: "{{ ldap.port }}"
+        timeout: 60
+
+    - name: The oracle is an exclude half for studio-builders, the group versions.yaml names
+      ansible.builtin.assert:
+        that:
+          - sta_oracle.group == studio_group
+          - studio_group == studio_access.group
+          - sta_oracle.exclude is defined and sta_oracle.exclude | length > 0
+        fail_msg: "itential/studio/roles.yaml must name {{ studio_access.group }} and the roles it excludes"
+        quiet: true
+
+    - name: Every role, page by page
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/roles?limit=100&skip={{ item }}"
+        headers: {Cookie: "{{ login.cookies_string }}"}
+      register: sta_role_pages
+      loop: [0, 100, 200, 300, 400]
+      loop_control:
+        label: "skip={{ item }}"
+
+    # An exclude half widens silently when an upgrade renames an excluded role (it would land in studio-builders), so
+    # each excluded role must exist on this Platform before anything is assigned (as tasks/mcp-access.yml does)
+    - name: Every role the oracle excludes exists here (an upgrade's rename stops the play)
+      ansible.builtin.assert:
+        that:
+          - all_roles | length == sta_role_pages.results[0].json.total | int
+          - absent | length == 0
+        fail_msg: >-
+          itential/studio/roles.yaml excludes roles this Platform does not have: {{ absent }}. A renamed role would be
+          assigned to {{ studio_group }}; find its new name and update the oracle before re-running.
+        quiet: true
+      vars:
+        all_roles: "{{ sta_role_pages.results | map(attribute='json.results') | flatten }}"
+        have: "{{ all_roles | map(attribute='provenance') | zip(all_roles | map(attribute='name')) | map('join', '/') | list }}"
+        absent: >-
+          {{ sta_oracle.exclude | map(attribute='provenance') | zip(sta_oracle.exclude | map(attribute='name'))
+             | map('join', '/') | reject('in', have) | list }}
+
+    - name: Put svc-studio in the studio-builders group
+      ansible.builtin.include_tasks: tasks/ldap-service-account.yml
+      vars:
+        svc_kind: studio
+        svc_user: "{{ studio_user }}"
+        svc_group: "{{ studio_group }}"
+        password_env: "{{ studio_password_env }}"
+        svc_role_set: prod
+        env_file: "{{ studio_env_file }}"
+        # production's directory is on tools-01 and takes ITENTIAL_ADMIN_PASSWORD (tools.compose.yml.j2)
+        ldap_container_host: tools-01
+        ldap_bind_password: "{{ admin_pw }}"
+        # as for svc-mcp: stop instead of writing a fallback group nobody measured
+        ldap_service_account_fallback: false
+
+    - name: The group on what the plays made (Gateway5, agents, automations; inventories on request)
+      ansible.builtin.include_tasks: tasks/studio-object-access.yml
+
+    - name: Next step
+      ansible.builtin.debug:
+        msg: "svc-studio is ready. Now: make vault-login, then make studio-vault (moves the password into Vault, deletes the file)."

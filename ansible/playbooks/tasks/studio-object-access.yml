@@ -1,0 +1,178 @@
+---
+# control-plane Studio (owner decision 2026-11-28): studio-builders on what the plays made, the same objects and the same
+# writes as tasks/mcp-access.yml gives mcp-builders. Each of these filters by group membership, so roles alone see none
+# of them (measured for svc-mcp on 6.6.0, 2026-10-18, and again for svc-studio on Gateway5, 2026-11-28).
+#
+# What it writes, and nothing else:
+#  - the group, added next to admin_group, on the Gateway5 cluster (its default service group takes it by itself), the
+#    agents admin_group operates (as operator; never the skills lab's, ADR 0084 decision 7) and the agents' project
+#    (as editor). Nothing is removed.
+#  - gbac on every automation the plays manage (tasks/automation-access.yml): the group reads and starts them, and
+#    writes all but the skills eval suite's (versions.yaml automation_access read.prod and write_builders.prod).
+#  - nothing on the inventories unless asked: Inventory Manager cannot add a group to an existing inventory, so one
+#    without the group is reported, and deleted only with studio_recreate_inventories (`make studio-access
+#    RECREATE_INVENTORIES=1`); the replay that must follow recreates it with the group and every node from NetBox.
+# Needs: login, platform_local, studio_group, stack, agents, skills_lab, automation_access (versions.yaml).
+
+- name: Studio access - groups, gateways, inventories, agents and agent projects now
+  ansible.builtin.uri:
+    url: "{{ platform_local }}/{{ item }}"
+    headers: {Cookie: "{{ login.cookies_string }}"}
+  loop:
+    - authorization/groups?limit=100
+    - gateway_manager/v1/gateways
+    - inventory_manager/v1/inventories
+    - agent-project-service/operable-agents
+    - agent-project-service/projects
+  register: soa_now
+
+- name: Studio access - what each object should carry
+  ansible.builtin.set_fact:
+    soa_ids: "{{ soa_now.results[0].json.results | items2dict(key_name='name', value_name='_id') }}"
+    soa_gateways: "{{ soa_now.results[1].json.results | selectattr('cluster_id', 'equalto', stack.gateway5_cluster_id) | list }}"
+    soa_inventories: >-
+      {{ soa_now.results[2].json.result.data | selectattr('name', 'in', [stack.inventory, stack.host_inventory]) | list }}
+    soa_agents: "{{ soa_now.results[3].json.data['items'] }}"
+    soa_projects: "{{ soa_now.results[4].json.data['items'] | selectattr('name', 'equalto', agents.project) | list }}"
+
+- name: Studio access - admin_group and the Studio group exist, and the Gateway5 cluster is there
+  ansible.builtin.assert:
+    that:
+      - "'admin_group' in soa_ids"
+      - studio_group in soa_ids
+      - soa_gateways | length > 0
+    fail_msg: "missing: admin_group, {{ studio_group }} (svc-studio's first login makes it) or cluster {{ stack.gateway5_cluster_id }}"
+    quiet: true
+
+# The gateway's PUT takes exactly these six fields; each is sent back as read and only the group list grows
+# (measured for tasks/mcp-access.yml, 2026-10-18).
+- name: Studio access - the group on the Gateway cluster {{ stack.gateway5_cluster_id }}
+  ansible.builtin.uri:
+    url: "{{ platform_local }}/gateway_manager/v1/gateways/{{ item._id }}"
+    method: PUT
+    headers: {Cookie: "{{ login.cookies_string }}"}
+    body_format: json
+    body:
+      payload:
+        cluster_id: "{{ item.cluster_id }}"
+        enabled: "{{ item.enabled }}"
+        readonly: "{{ item.readonly }}"
+        description: "{{ item.description }}"
+        certificates: "{{ item.certificates }}"
+        groups: "{{ item.groups + [studio_group] }}"
+    status_code: 200
+  loop: "{{ soa_gateways }}"
+  loop_control:
+    label: "{{ item.cluster_id }}"
+  when:
+    - "'admin_group' in item.groups"
+    - studio_group not in item.groups
+  changed_when: true
+
+- name: Studio access - the group operates the plays' agents
+  ansible.builtin.uri:
+    url: "{{ platform_local }}/agent-project-service/agents/{{ item._id }}"
+    method: PATCH
+    headers: {Cookie: "{{ login.cookies_string }}"}
+    body_format: json
+    body: {operators: "{{ item.operators | map(attribute='_id') | list + [soa_ids[studio_group]] }}"}
+    status_code: 200
+  loop: "{{ soa_agents }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: >-
+    soa_ids['admin_group'] in item.operators | map(attribute='_id')
+    and soa_ids[studio_group] not in item.operators | map(attribute='_id')
+    and item.name not in skills_lab.agents
+  changed_when: true
+
+- name: Studio access - the group edits the agents' project {{ agents.project }}
+  ansible.builtin.uri:
+    url: "{{ platform_local }}/agent-project-service/projects/{{ item._id }}"
+    method: PATCH
+    headers: {Cookie: "{{ login.cookies_string }}"}
+    body_format: json
+    body:
+      # the whole list as {type, reference, role} (a read adds username and provenance); the group's own entry is
+      # replaced, so a role changed by hand becomes editor again (as tasks/mcp-access.yml)
+      members: >-
+        {%- set out = [] -%}
+        {%- for m in item.members if not (m.type == 'group' and m.reference == soa_ids[studio_group]) -%}
+          {%- set _ = out.append({'type': m.type, 'reference': m.reference, 'role': m.role}) -%}
+        {%- endfor -%}
+        {{ out + [{'type': 'group', 'reference': soa_ids[studio_group], 'role': 'editor'}] }}
+    status_code: 200
+  loop: "{{ soa_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: >-
+    soa_ids[studio_group] not in item.members | selectattr('type', 'equalto', 'group')
+    | selectattr('role', 'equalto', 'editor') | map(attribute='reference')
+  changed_when: true
+
+- name: Studio access - inventories created before the group
+  ansible.builtin.set_fact:
+    soa_inventories_without_group: >-
+      {{ soa_inventories | rejectattr('groups', 'contains', soa_ids[studio_group]) | map(attribute='name') | list }}
+
+- name: Studio access - delete them for the replay to recreate (asked for with RECREATE_INVENTORIES=1)
+  ansible.builtin.uri:
+    url: "{{ platform_local }}/inventory_manager/v1/inventories/{{ item }}"
+    method: DELETE
+    headers: {Cookie: "{{ login.cookies_string }}"}
+    status_code: 200
+  loop: "{{ soa_inventories_without_group }}"
+  when: studio_recreate_inventories | default(false) | bool
+  changed_when: true
+
+# --- Proof: re-read and check the group is on each object admin_group reaches -----------------------------------
+- name: Studio access - the same objects re-read
+  ansible.builtin.uri:
+    url: "{{ platform_local }}/{{ item }}"
+    headers: {Cookie: "{{ login.cookies_string }}"}
+  loop:
+    - gateway_manager/v1/gateways
+    - agent-project-service/operable-agents
+    - agent-project-service/projects
+  register: soa_after
+
+- name: Studio access - the group is on the cluster, the plays' agents and their project
+  ansible.builtin.assert:
+    that:
+      - gw_missing | length == 0
+      - agent_missing | length == 0
+      - project_missing | length == 0
+    fail_msg: "{{ studio_group }} missing on gateways {{ gw_missing }}, agents {{ agent_missing }}, projects {{ project_missing }}"
+    quiet: true
+  vars:
+    gw_missing: >-
+      {{ soa_after.results[0].json.results | selectattr('cluster_id', 'equalto', stack.gateway5_cluster_id)
+         | rejectattr('groups', 'contains', studio_group) | map(attribute='cluster_id') | list }}
+    agent_missing: >-
+      {%- set out = [] -%}
+      {%- for a in soa_after.results[1].json.data['items'] if a.name not in skills_lab.agents -%}
+        {%- set ids = a.operators | map(attribute='_id') | list -%}
+        {%- if soa_ids['admin_group'] in ids and soa_ids[studio_group] not in ids -%}{%- set _ = out.append(a.name) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+    project_missing: >-
+      {%- set out = [] -%}
+      {%- for pj in soa_after.results[2].json.data['items'] if pj.name == agents.project -%}
+        {%- set editors = pj.members | selectattr('type', 'equalto', 'group') | selectattr('role', 'equalto', 'editor')
+                          | map(attribute='reference') | list -%}
+        {%- if soa_ids[studio_group] not in editors -%}{%- set _ = out.append(pj.name) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Studio access - what remains for the inventories
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('Deleted ' ~ (soa_inventories_without_group | join(', ')) ~ '. Run the replay now (runbook 08): it recreates'
+          ~ ' them with ' ~ studio_group ~ ' and every node from NetBox.')
+         if (studio_recreate_inventories | default(false) | bool) and soa_inventories_without_group
+         else ('Inventories ' ~ (soa_inventories_without_group | join(', ')) ~ ' lack ' ~ studio_group
+               ~ ': make studio-access RECREATE_INVENTORIES=1, then the replay (runbook 08)')
+         if soa_inventories_without_group else 'Every lab inventory carries ' ~ studio_group }}
+
+- name: Studio access - gbac on the plays' automations
+  ansible.builtin.include_tasks: tasks/automation-access.yml

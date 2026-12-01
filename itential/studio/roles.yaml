@@ -1,0 +1,30 @@
+# The role oracle for svc-studio, the account control-plane's Studio pick builds log in to production's Platform as
+# (control-plane PID Amendment v3.1, plan docs/plan/studio-pick-build.md). Read by:
+#  - ansible/playbooks/studio-access.yml (every excluded role must exist before anything is assigned; the account)
+#  - ansible/playbooks/tasks/ldap-service-account.yml (svc_kind studio: the group's assignedRoles = every role but these)
+#  - tests/test_studio_access.py (the administration roles, written into the test independently, and equal to svc-mcp's)
+#
+# History:
+#  - B0 (2026-11-27) ran with this same exclude half and measured 1,563 methods; the owner disabled the account at the
+#    B0 gate and B1 replaced it with one narrow custom role (42 exact methods, then gateway:read and service:run).
+#  - 2026-11-28, owner decision: the narrow role could not build what the Studio cards recommend (Golden Config plans,
+#    device groups, inventory tags, FlowAI agents, automations and schedules). The owner is the only operator, approves
+#    every Session B command, and the lab is home-only, so svc-studio is a builder like svc-mcp: every role but
+#    identity, session, server, adapter and application administration. It can change lab devices and every Studio
+#    project; it cannot change accounts, groups, roles, adapters, applications or the server.
+prod:
+  group: studio-builders
+  exclude:
+    - {provenance: Authorization, name: admin}
+    - {provenance: UserManagement, name: admin}
+    - {provenance: AdminEssentials, name: admin}
+    - {provenance: OAuth, name: admin}
+    - {provenance: SSO, name: admin}
+    - {provenance: SSOGroupMappings, name: admin}
+    - {provenance: Customization, name: admin}
+    - {provenance: Profiles, name: admin}
+    - {provenance: Server, name: admin}
+    - {provenance: Indexes, name: admin}
+    - {provenance: LDAP, name: admin}
+    - {provenance: Adapters, name: admin}
+    - {provenance: Applications, name: admin}

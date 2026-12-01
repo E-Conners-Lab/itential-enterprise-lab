@@ -115,8 +115,8 @@ def test_the_service_account_task_knows_the_mcp_kind_and_only_its_group_prefix()
         "password_prefix": "SVC_MCP_",
         "description": "Production MCP server service account (ADR 0083)",
     }
-    assert "svc_kind | default('copilot') in ['copilot', 'netclaw', 'mcp', 'eval', 'eval-approver', 'eval-jobs']" in text
-    assert "svc_prefix in ['copilot-', 'netclaw', 'mcp-', 'eval', 'eval-approvers', 'eval-jobs']" in text
+    assert "svc_kind | default('copilot') in ['copilot', 'netclaw', 'mcp', 'eval', 'eval-approver', 'eval-jobs', 'studio']" in text
+    assert "svc_prefix in ['copilot-', 'netclaw', 'mcp-', 'eval', 'eval-approvers', 'eval-jobs', 'studio-']" in text
     access = _versions()["mcp_access"]
     assert access["group"].startswith(kind["group_prefix"]) and access[
         "password_env"
@@ -327,7 +327,7 @@ def test_inventories_are_created_with_the_group_and_recreated_only_on_request() 
     assets = (TASKS / "platform-assets.yml").read_text()
     default = (
         "groups: \"{{ inventory_groups | default(['admin_group'] + ([] if dev_overlay | default(false) | bool"
-        ' else [mcp_access.group])) }}"'
+        ' else pa_prod_groups)) }}"'
     )
     assert assets.count(default) == 2, (
         "both lab inventories, on production's defaults (the dev overlay sets its own)"

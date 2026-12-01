@@ -132,8 +132,9 @@ def test_the_netclaw_group_reads_exactly_its_tools_automations() -> None:
     for tier in ("prod", "dev"):
         assert "admin_group" in access["read"][tier], "the plays' admin login holds admin_group (measured)"
         assert v["netclaw"]["group"] not in access["read"][tier], "netclaw only where automation_access.netclaw says"
-    # the values the department session set by hand, plus the production MCP server's group (ADR 0083)
-    assert access["read"]["prod"] == ["admin_group", "copilot-readonly", "mcp-builders"]
+    # the values the department session set by hand, plus the production MCP server's group (ADR 0083) and
+    # control-plane Studio's builder group (owner decision 2026-11-28)
+    assert access["read"]["prod"] == ["admin_group", "copilot-readonly", "mcp-builders", "studio-builders"]
     assert access["read"]["dev"] == ["admin_group", v["dev"]["copilot"]["group"]]
 
 

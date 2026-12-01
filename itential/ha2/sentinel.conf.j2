@@ -27,5 +27,5 @@ sentinel parallel-syncs {{ redis.master_name }} 1
 sentinel failover-timeout {{ redis.master_name }} 60000
 
 user default off
-user {{ redis.users.sentineluser.name }} on >{{ redis_sentinel_password }} &* -@all +auth +client|getname +client|id +client|setname +command +hello +ping +role +sentinel|is-master-down-by-addr +sentinel|get-master-addr-by-name +sentinel|master +sentinel|myid +sentinel|replicas +sentinel|sentinels
+user {{ redis.users.sentineluser.name }} on >{{ redis_sentinel_password }} &* -@all +auth +client|getname +client|id +client|setname +command +hello +ping +subscribe +role +sentinel|is-master-down-by-addr +sentinel|get-master-addr-by-name +sentinel|master +sentinel|myid +sentinel|replicas +sentinel|sentinels
 user {{ redis.users.monitor.name }} on >{{ redis_monitor_password }} -@all +@connection -command +client -hello +info -auth +sentinel|masters +sentinel|replicas +sentinel|slaves +sentinel|sentinels +sentinel|ckquorum

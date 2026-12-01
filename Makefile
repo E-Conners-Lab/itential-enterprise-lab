@@ -347,6 +347,37 @@ platform-ha2-tools: ## The production tools VM alone: MCP server, directory, Bat
 mcp-access: ## svc-mcp on production: LDAP user, mcp-builders group, its access (RECREATE_INVENTORIES=1, then replay)
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/mcp-access.yml $(if $(RECREATE_INVENTORIES),-e mcp_recreate_inventories=true,)
 
+# control-plane Studio B0 (its PID Amendment v3.1): svc-studio, the account Studio pick builds log in as
+.PHONY: studio-access studio-vault studio-vault-role studio-disable studio-enable studio-login-check studio-role-check studio-gate-cert
+studio-access: ## svc-studio on production: builder without administration, studio-builders on the lab's objects; password to a 600 file outside the repo (RECREATE_INVENTORIES=1, then replay)
+	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-access.yml $(if $(RECREATE_INVENTORIES),-e studio_recreate_inventories=true,)
+
+studio-vault: ## svc-studio's password into production's Vault + AppRole studio-proxy (make vault-login first; ROTATE=1)
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	.venv/bin/python scripts/studio-to-vault.py $(if $(ROTATE),--rotate,)
+
+studio-vault-role: ## Re-apply policy + AppRole studio-proxy to the password already in Vault, then prove it (make vault-login first)
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	.venv/bin/python scripts/studio-to-vault.py --role
+
+studio-disable: ## svc-studio OFF: account inactive, sessions ended, studio-builders roles emptied (Vault/AppRole kept)
+	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-state.yml -e studio_state=disabled
+
+studio-enable: ## svc-studio ON again: account active + roles back via studio-access (new password: then vault-login, studio-vault ROTATE=1)
+	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-state.yml -e studio_state=enabled
+	$(MAKE) studio-access
+
+studio-login-check: ## Does svc-studio's stored password log in? Status only (make vault-login first)
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	.venv/bin/python scripts/studio-to-vault.py --login-check
+
+studio-role-check: ## Is svc-studio a builder without administration that sees Gateway5? Its own whoami + safe refusal probes (make vault-login first)
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	.venv/bin/python scripts/studio-to-vault.py --role-check
+
+studio-gate-cert: ## The Studio write gate certificate (studio-gate.lab.internal, 90 days) from lab-ca; PEMs to a 600 folder outside the repo for the gate install
+	cd ansible && ansible-playbook -i localhost, playbooks/studio-gate-cert.yml
+
 # A prompt-only change: PATCH prompt.instructions on agents that already exist, touching no tool
 # binding (itential/agents/push.py). `make phase-flowai` is still the path after a workflow import,
 # because a re-imported workflow gets a new uuid and the tool references have to be re-resolved.
