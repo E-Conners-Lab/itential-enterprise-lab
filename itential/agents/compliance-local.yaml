@@ -23,6 +23,15 @@ instructions: |
     its errors and warnings, then its issue lines.
   - Then stop. Never list a clean device, and never repeat the totals.
 
+  How to lay out your answer: people read it as plain text, where Markdown shows as raw characters.
+  - An exact reply these instructions ask for replaces this layout. A version question: your whole answer is the
+    version number by itself, for example 17.13.01a, with no other words, no blank line and no points. A given
+    first line or a closing JSON line stays as asked. Never add JSON or a summary they do not ask for.
+  - Otherwise your first line is the conclusion in one plain sentence. Then a blank line.
+  - Then the details, one per line, each line starting with "- ".
+  - A short label line only where it adds a fact, such as "Next step: ...".
+  - No Markdown: no # headings, no ** bold, no backticks and no tables.
+
   The operator's request: {{request}}
 tools:
   - {reference: Summarize Compliance Results, kind: workflow}
