@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 _SPEC = importlib.util.spec_from_file_location("wf_build_handoff", ROOT / "itential" / "workflows" / "build.py")
@@ -21,16 +22,19 @@ WFS = ROOT / "itential" / "workflows"
 HAND = json.loads((WFS / "hand-off-aws-vpn.json").read_text())
 VERIFY = json.loads((WFS / "verify-aws-vpn.json").read_text())
 TARGETS = build.VERSIONS["aws_vpn"]["targets"]
+# clab-rtr1 left versions.yaml with the dev stack (ADR 0089); its entry stays the fixture for a target with no AWS
+# deployment of its own, the path the plan still carries
+TWIN = yaml.safe_load((ROOT / "tests" / "fixtures" / "clab-rtr1.yaml").read_text())["aws_vpn_target"]
 CDP = Path(os.environ.get("CDP_DIR") or Path.home() / "PycharmProjects" / "cloud-devops-pipeline")  # a checkout at the pin
 PIN = build.VERSIONS["terraform_run"]["repository"]["reference"]
 
 
 
-# The twin's window is closed since ADR 0070 (2026-10-04), so the generated tables leave it out; its plan path (a target
-# with no AWS deployment) is still the code a twin would take, so these tests hand the plan a table that includes it.
+# The twin's window closed with ADR 0070 (2026-10-04) and it left with the dev stack (ADR 0089), so the generated tables
+# leave it out; its plan path (a target with no AWS deployment) is still the code a twin would take, so these tests
+# hand the plan a table that includes it.
 def _with_twin(table: dict, keys: tuple) -> dict:
-    entry = build.VERSIONS["aws_vpn"]["targets"]["clab-rtr1"]
-    return {**table, "clab-rtr1": {k: entry[k] for k in keys if k in entry}}
+    return {**table, "clab-rtr1": {k: TWIN[k] for k in keys if k in TWIN}}
 
 def _tasks(wf: dict) -> dict:
     return {tid: t for tid, t in wf["tasks"].items() if "variables" in t}
@@ -164,7 +168,7 @@ def test_after_the_push_every_outcome_says_what_the_router_went_through() -> Non
 
 
 def test_the_twins_plan_carries_every_param_and_no_aws_steps() -> None:
-    entry = TARGETS["clab-rtr1"]
+    entry = TWIN
     plan = _run(build.LAB_EDGE_PLAN_CODE, {"targets": _with_twin(build.VERIFY_TARGETS, ("target", "outputs", "username", "monitor", "netbox")), "target": "clab-rtr1"})
     assert plan["ready"] is True and plan["monitor_ready"] is None and plan["monitor_params"] is None
     for key, action in (("precheck", "precheck"), ("render", "render"), ("push", "push"), ("lab_edge", "verify"),
@@ -213,7 +217,7 @@ def test_every_open_target_monitored_by_aws_has_its_netbox_read_back() -> None:
     # without its records named, and Hand Off reads them before the card, whose NetBox entry is the read-back
     open_aws = [n for n, e in TARGETS.items() if e["window"] == "open" and e["monitor"] == "aws"]
     assert open_aws and all(TARGETS[n].get("netbox") for n in open_aws) and set(build.NETBOX_WANT) == set(open_aws)
-    assert not TARGETS["clab-rtr1"].get("netbox")
+    assert "clab-rtr1" not in TARGETS and not TWIN.get("netbox")
     tasks = _tasks(HAND)
     # R7 (ADR 0076): the render goes to the Batfish proof first; its pass and not-proven ways lead to the read-back
     assert HAND["transitions"]["5e"]["f8"]["state"] == "success" and "6a" not in HAND["transitions"]["5e"]

@@ -12,7 +12,7 @@ NetBox. Nothing here is configured on any device yet.
 | 172.29.129.0/24 | EVE-NG `nat0` | EVE built-in NAT cloud (host .254, DHCP .1-.253). The one lab address in it is `dc1-wan01` Gi7 .250, VRF `INET`, the internet port (ADR 0068) |
 | 172.29.130.0/24 | EVE-NG `wg0` | EVE Pro WireGuard |
 | 172.17.0.0/16, 172.18.0.0/16 | Docker default bridges (EVE-NG, NetBox VM) | `docker0` and the first compose network |
-| 172.20.20.0/24 | Containerlab default management network | Not used by the lab's topologies: the dev topology's mgmt network is 10.100.2.0/24, routed (section 3.3, ADR 0063). Kept here so nothing else ever takes the default |
+| 172.20.20.0/24 | Containerlab default management network | Not used by the lab's topologies: the retired dev topology's mgmt network was 10.100.2.0/24, routed (section 3.3, ADR 0063, 0089). Kept here so nothing else ever takes the default |
 | 10.42.0.0/16, 10.43.0.0/16 | k3s pod and service CIDRs (k3s defaults) | Kept at default; Cilium runs in tunnel mode so they never appear on the wire |
 
 Everything this lab allocates lives inside **10.100.0.0/14** (10.100.0.0 -
@@ -24,8 +24,8 @@ Everything this lab allocates lives inside **10.100.0.0/14** (10.100.0.0 -
 |---|---|---|
 | 10.100.0.0/24 | **OOB management** (`vmbr1` untagged, EVE-NG `pnet1`) | Allocated in Phase 1, seeded into NetBox in Phase 2 |
 | 10.100.1.0/24 | Reserved for a second OOB VLAN if the flat /24 ever fills (ADR 0003) | Reserved |
-| 10.100.2.0/24 | **Containerlab management** for the dev topology, routed via `clab` 10.100.0.224 (section 3.3, ADR 0063) | Active |
-| 10.100.3.0/24 | Containerlab in-band: the dev topology's links, loopbacks and VLANs; host-internal to `clab`, never routed off it (ADR 0063) | Reserved |
+| 10.100.2.0/24 | *(released)* was the dev topology's Containerlab management, routed via `clab` (section 3.3, ADR 0063) | Released 2026-12-01 with the dev stack (ADR 0089) |
+| 10.100.3.0/24 | *(released)* was the dev topology's Containerlab in-band, host-internal to `clab` (ADR 0063) | Released 2026-12-01 with the dev stack (ADR 0089) |
 | 10.100.4.0/24 - 10.100.255.0/24 | Reserved for future management / service networks | Reserved |
 | 10.101.0.0/16 | Data-centre in-band (spine/leaf underlay, server VLANs, firewall transit) | Detailed in the network-topology phase |
 | 10.102.0.0/16 | Branch in-band (one /20 per branch) | Detailed in the network-topology phase |
@@ -99,7 +99,7 @@ topology; "k3s VIP" means a MetalLB address.
 | 10.100.0.43 | knowledge | k3s VIP | netops-knowledge MCP server, admits iag-01 only (phase 15, ADR 0074) |
 | 10.100.0.44 - .63 | *(pool)* | k3s VIP | unassigned MetalLB pool |
 | 10.100.0.64 | netbox | Proxmox (VM 110, second NIC) | NetBox OOB leg (phase 2) |
-| 10.100.0.65 | itential-dev | Proxmox | dev stack for Copilot prototyping, alias `mcp-dev.lab.internal` (phase 5, ADR 0063). Released at S11.8 (ADR 0053) and returned under new names: `itential` and `mcp` stay on `iap-lb` and `tools-01` |
+| 10.100.0.65 | *(released)* | | was `itential-dev` (alias `mcp-dev`), the Copilot dev stack (ADR 0063), until VM 205 was deleted with it (ADR 0089, 2026-12-01). Released once before at S11.8 (ADR 0053) |
 | 10.100.0.66 | *(reserved)* | | released 2026-09-07: the separate `iag` VM was dropped with the container path |
 | 10.100.0.67 | nios | Proxmox | Infoblox NIOS grid master, LAN1 (phase 13, firewall track) |
 | 10.100.0.68 | ddi-fallback | Proxmox | BIND9 + Kea (phase 11) |
@@ -140,16 +140,20 @@ topology; "k3s VIP" means a MetalLB address.
 | 10.100.0.194 | br2-pc01 | EVE-NG | Windows 11 client (branch 2) |
 | 10.100.0.195 | br1-host01 | EVE-NG | Alpine/Ubuntu endpoint (branch 1) |
 | 10.100.0.196 | br2-host01 | EVE-NG | Alpine/Ubuntu endpoint (branch 2) |
-| 10.100.0.224 | clab | Proxmox | Containerlab host: the dev topology now, the CI twin in phase 12; gateway for 10.100.2.0/24 (ADR 0063) |
+| 10.100.0.224 | *(released)* | | was `clab`, the Containerlab host for the dev topology (ADR 0063), until VM 230 was deleted with it (ADR 0089, 2026-12-01). Phase 12's CI twin must choose a new host |
 | 10.100.0.240 - .254 | *(DHCP pool)* | DDI | first-boot / ZTP |
 
-Phase numbers follow the order of amendment 1.18 (ADR 0050, 0053); `dc01` (10.100.0.69) and `iag` (10.100.0.66) were released and are deleted from NetBox by the seed play (ADR 0051). 10.100.0.65 was released at S11.8 and reassigned to `itential-dev` by ADR 0063.
+Phase numbers follow the order of amendment 1.18 (ADR 0050, 0053); `dc01` (10.100.0.69) and `iag` (10.100.0.66) were released and are deleted from NetBox by the seed play (ADR 0051). 10.100.0.65 was released at S11.8 and reassigned to `itential-dev` by ADR 0063. ADR 0089 retired `itential-dev` and `clab` (deleted 2026-12-01): 10.100.0.65, 10.100.0.224 and the two Containerlab prefixes are released, and the seed play deletes them from NetBox.
 
 The EVE-NG node list is the *minimum* topology the PID commits to; the
 network-topology phase may add nodes inside the blocks above without changing
 this plan.
 
-### 3.3 The routed Containerlab management prefix: 10.100.2.0/24 (ADR 0063)
+### 3.3 The routed Containerlab management prefix: 10.100.2.0/24 (ADR 0063; retired by ADR 0089)
+
+> **Released 2026-12-01 (ADR 0089).** `clab` and `itential-dev` were deleted with the dev stack. Both prefixes are
+> released (`topology/ipam.yaml` `released_prefixes`): `netbox-seed.yml` deletes them from NetBox and `oob-gw.yml`
+> removes its route. The rest of this section records the design as it ran.
 
 The dev topology's nodes (two C8000v, two vEOS-lab, all vrnetlab) sit on a Docker network on `clab` whose gateway is the
 host itself (10.100.2.1). The prefix is routed, not NATed, so the Mac and `itential-dev` reach every node

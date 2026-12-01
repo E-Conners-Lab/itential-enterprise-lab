@@ -117,6 +117,20 @@
         headers: {Authorization: "Token {{ nb_token }}"}
       register: nb_addrs
 
+    # Prefixes the plan gave back (ipam.yaml released_prefixes; the Containerlab /24s with ADR 0089). Listed by name,
+    # never inferred: other plays own the in-band prefixes, so "not in this file" would delete theirs.
+    - name: Released prefixes deleted
+      netbox.netbox.netbox_prefix:
+        netbox_url: "{{ nb_url }}"
+        netbox_token: "{{ nb_token }}"
+        validate_certs: false
+        data:
+          prefix: "{{ item.prefix }}"
+        state: absent
+      loop: "{{ released_prefixes | default([]) }}"
+      loop_control:
+        label: "{{ item.prefix }} (was {{ item.was }})"
+
     - name: Released reservations deleted
       netbox.netbox.netbox_ip_address:
         netbox_url: "{{ nb_url }}"

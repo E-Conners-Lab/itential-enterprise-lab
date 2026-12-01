@@ -1,5 +1,9 @@
 # clab: the Containerlab dev topology
 
+> **Retired 2026-11-30 ([ADR 0089](../docs/adr/0089-the-dev-stack-is-retired-and-production-is-the-only-platform.md)).**
+> VM 230 was deleted on 2026-12-01, `tofu/clab` with it; `make clab-dev` refuses and its verify was deleted. The files
+> here are the dormant recipe until a later PR removes it with the dev overlay.
+
 A small topology that the `itential-dev` stack (and GitHub Copilot through it) can use without touching the
 EVE-NG lab or production (ADR 0063, PID S10.6-S10.12). It runs on VM 230, `clab` (10.100.0.224).
 
@@ -73,7 +77,7 @@ login arrives from 10.0.0.2: clab-rtr1's `MGMT-ONLY` permits it, and the DOCKER-
    the vEOS qcow2 to vmdk and build `vrnetlab/arista_veos:4.33.1.1F` and `vrnetlab/cisco_c8000v:17.13.01a`
 6. `ansible-playbook -i inventory/netbox.yml playbooks/clab-dev.yml`: generates and persists
    `CLAB_AUTOMATION_PASSWORD`, deploys, fixes the C8000v licence level (one reload), waits for OSPF and BGP
-7. `verify/test-12a-clab-dev.sh`: S10.6-S10.12
+7. `verify/test-12a-clab-dev.sh`: S10.6-S10.12 (deleted with the dev tier, ADR 0089)
 
 ## Known behaviour
 

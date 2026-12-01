@@ -3,9 +3,12 @@
 itential/copilot/roles.yaml is the role oracle. The deny list below is written here independently of that file, from
 the measurements of 2026-09-16 (plan finding 4: an inventory read returns device passwords; finding 5: built-in
 "read" roles that can write), so an edit to the oracle cannot quietly widen production access. The task file, the
-production play, the NetBox token play, verify/prod-snapshot.py and verify/test-05b-dev-copilot.sh are held to the
+production play, the NetBox token play and verify/prod-snapshot.py are held to the
 rules the owner set: passwords on stdin only and never logged, group writes only to copilot-* groups, a snapshot
-that can only GET (plus the login POST), and a NetBox token that cannot write. No lab access."""
+that can only GET (plus the login POST), and a NetBox token that cannot write. No lab access.
+
+ADR 0089 retired the dev stack and deleted verify/test-05b-dev-copilot.sh with the tests that read it; S12.7 (svc-copilot's
+boundary on production) ran only inside it, so it has no live verify until a production-only one is written."""
 
 from __future__ import annotations
 
@@ -30,7 +33,6 @@ LDAP_TASK = PLAYS / "tasks" / "ldap-service-account.yml"
 PROD_PLAY = PLAYS / "copilot-access.yml"
 TOKEN_PLAY = PLAYS / "netbox-token-dev.yml"
 SNAPSHOT = ROOT / "verify" / "prod-snapshot.py"
-VERIFY = ROOT / "verify" / "test-05b-dev-copilot.sh"
 LDIF = ROOT / "itential" / "ldap" / "openldap.ldif"
 
 # Never on production, whatever roles.yaml says. Globs over "<provenance>/<name>".
@@ -642,88 +644,3 @@ def test_make_prod_snapshot_takes_an_allowlist_and_runs_the_sanity_check() -> No
     make = subprocess.run(["make", "-f", "-", "show"], input="show:\n\t@echo x$(if $(ALLOW), --allow $(ALLOW),)y\n", capture_output=True, text=True,
                           env={k: v for k, v in os.environ.items() if k != "ALLOW"})
     assert make.stdout.strip() == "xy"
-
-
-# --- verify/test-05b-dev-copilot.sh ----------------------------------------------------------------------------
-
-
-def test_the_dev_copilot_verify_covers_s12() -> None:
-    assert VERIFY.exists() and os.access(VERIFY, os.X_OK)
-    text = VERIFY.read_text()
-    for n in range(1, 10):
-        assert re.search(rf'check "S12\.{n} ', text), f"S12.{n} has no check"
-    assert "set -uo pipefail" in text
-    assert "NETBOX_DEV_RO_TOKEN" in text
-    # S12.7 and S12.8 need the production step, so they run only when asked
-    gate = re.search(r'^if \[ "\$\{PROD:-0\}" = 1 \]; then$(.*?)^else$(.*?)^fi$', text, re.M | re.S)
-    assert gate, "no PROD=1 block"
-    for n in (7, 8):
-        assert f'check "S12.{n} ' in gate.group(1), f"S12.{n} is not behind PROD=1"
-        assert f"S12.{n} " in gate.group(2), f"S12.{n} is not reported as skipped without PROD=1"
-    outside = text[: gate.start()] + text[gate.end() :]
-    assert "SVC_COPILOT_PROD_PASSWORD" not in outside and "${PROD_URL}" not in outside and '"$PROD_URL"' not in outside
-    assert "prod-snapshot.py --compare --allow" in gate.group(1)
-    assert "itential/copilot/roles.yaml" in text
-    # production is never written: the only non-GET calls to it are the login, the CM device search and the
-    # refused delete of a workflow that does not exist
-    prod_writes = re.findall(r'-X (POST|PUT|PATCH|DELETE) "\$\{PROD_URL\}([^"]*)"', text)
-    assert sorted(prod_writes) == [("DELETE", "/workflow_builder/workflows/delete/copilot-probe-does-not-exist"), ("POST", "/configuration_manager/devices")]
-    assert subprocess.run(["bash", "-n", str(VERIFY)], capture_output=True).returncode == 0
-
-
-def _shell_code(text: str) -> str:
-    """The script without comment lines."""
-    return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-
-
-def test_the_prod_gate_variable_is_only_ever_read() -> None:
-    """Review H1: `PROD="https://..."` clobbered the PROD=1 gate, so S12.7/S12.8 could never run. PROD is the
-    caller's switch: the script may read it, never assign it (the URL is PROD_URL)."""
-    code = _shell_code(VERIFY.read_text())
-    # an assignment at the start of a command: line start, after ; && || { or `local`/`export`/`declare`/`readonly`
-    # (the log header's "(PROD=${PROD:-0})" is text inside an echo, not an assignment)
-    assigned = re.findall(r"(?:^\s*|[;&|{]\s*|\b(?:local|export|declare|readonly)\s+)PROD(\+?=)", code, re.M)
-    assert not assigned, "the script assigns PROD"
-    assert re.search(r'^if \[ "\$\{PROD:-0\}" = 1 \]; then$', code, re.M), "the gate reads PROD"
-    assert re.search(r'^PROD_URL="https://\$\{PROD_HOST\}"$', code, re.M)
-    # and the gate really opens: evaluate the script's own gate line with PROD=1 and without it
-    gate = next(ln for ln in code.splitlines() if ln.startswith('if [ "${PROD:-0}" = 1 ]'))
-    probe = f'PROD_URL="https://x"\n{gate} echo open; else echo closed; fi'
-    for env, want in (({"PROD": "1"}, "open"), ({}, "closed")):
-        run = subprocess.run(["bash", "-c", probe], capture_output=True, text=True, env={"PATH": os.environ["PATH"], **env})
-        assert run.stdout.strip() == want, (env, run.stdout, run.stderr)
-
-
-def test_the_dev_copilot_verify_passes_no_secret_in_argv(tmp_path: Path) -> None:
-    """Review L2: argv is visible in `ps`. login() hands the credentials to python through its environment, and the
-    credential scan hands each secret to grep through a printf-fed file."""
-    text = VERIFY.read_text()
-    code = _shell_code(text)
-    # python -c '...' "$x": no shell variable follows the program when it names a password or the login's pw
-    for m in re.finditer(r"\$\{PY\} -c '[^']*'((?:\s+\"[^\"]*\")+)", code):
-        assert not re.search(r"\$\{?(pw|[A-Z_]*PASSWORD[A-Z_]*|secret|[A-Z_]*TOKEN)\b", m.group(1)), f"a secret in python argv: {m.group(1)}"
-    scans = [ln for ln in code.splitlines() if "grep" in ln and "$secret" in ln]
-    assert scans, "the credential scan is gone"
-    for ln in scans:
-        # the only "$secret" on a grep line is inside the printf process substitution that feeds -f
-        assert ln.count('"$secret"') == ln.count("<(printf '%s\\n' \"$secret\")"), f"a secret in grep argv: {ln.strip()}"
-    assert "grep -qF -f <(printf '%s\\n' \"$secret\")" in code
-    # behaviour: run the script's own login() with a python and a curl that record what they were given
-    login = next(ln for ln in text.splitlines() if ln.startswith("login() {"))
-    body = text.splitlines()[text.splitlines().index(login) + 1]
-    record = tmp_path / "argv"
-    fake_py = tmp_path / "py"
-    fake_py.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "{record}"\nexec python3 "$@"\n')
-    fake_py.chmod(0o755)
-    script = "\n".join([
-        f'PY="{fake_py}"; CA=/dev/null',
-        # curl stands in for the Platform: it keeps the body it was given on stdin and answers 200
-        f'curl() {{ cat > "{tmp_path}/body"; echo 200; }}',
-        login,
-        body,
-        'login https://dev.example svc-copilot "Pw-in-env-not-argv-7" /dev/null && echo LOGGED_IN',
-    ])
-    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
-    assert "LOGGED_IN" in run.stdout, run.stdout + run.stderr
-    assert "Pw-in-env-not-argv-7" not in record.read_text(), "the password reached python's argv"
-    assert json.loads((tmp_path / "body").read_text()) == {"username": "svc-copilot", "password": "Pw-in-env-not-argv-7"}
