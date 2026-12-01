@@ -128,13 +128,95 @@
       ansible.builtin.command: ip route flush cache
       changed_when: false
 
-    - name: Nftables ruleset (NAT OOB -> LAN, no inbound from LAN except ssh/icmp)
+    - name: Nftables ruleset (NAT OOB -> LAN, no inbound from LAN except ssh/icmp, design-lab's forward rules)
+      tags: [design-lab] # ADR 0091: its forward rules live here
       ansible.builtin.template:
         src: templates/oob-gw-nftables.conf.j2
         dest: /etc/nftables.conf
         mode: "0644"
         validate: nft -c -f %s
       notify: Reload nftables
+
+    # ADR 0091: the gateway of design-lab's management range (topology/ipam.yaml design_lab) is a second address on the
+    # OOB leg. Order: the forward rules that fence the range in are live first (the handler is flushed and the live
+    # chain read back), then the boot-time file is written and netplan's merged view read back (`netplan get` applies
+    # nothing), so the next boot is proven; a file netplan does not merge as expected is removed again. Only then does
+    # `ip addr add` make the gateway live. Never `netplan apply` here: this VM is the lab's only gateway and an apply
+    # bounces both legs, dropping every lab flow (docs/ip-plan.md 3.3). `--tags design-lab` runs the ruleset and this
+    # alone and is idempotent.
+    - name: The ruleset reloaded now if it changed (design-lab's forward rules go live before its gateway)
+      tags: [design-lab]
+      ansible.builtin.meta: flush_handlers
+
+    - name: The design-lab gateway address on the OOB leg
+      tags: [design-lab]
+      vars:
+        design_lab_gw: "{{ design_lab.gateway }}/{{ design_lab.prefix.split('/')[1] }}"
+        oob_gw_cidr: "{{ oob_gw_ip }}/{{ oob_prefix.split('/')[1] }}"
+      block:
+        - name: The live forward chain as nftables holds it now
+          ansible.builtin.command: nft list chain inet filter forward
+          register: design_lab_forward_now
+          changed_when: false
+
+        - name: The live forward chain drops design-lab -> the rest of the lab before the gateway exists
+          ansible.builtin.assert:
+            that: ("ip saddr " ~ design_lab.prefix ~ " ip daddr " ~ lab_supernet ~ " drop") in design_lab_forward_now.stdout
+            fail_msg: >-
+              the live forward chain has no design-lab drop (was the ruleset reloaded? systemctl restart nftables, or run
+              the whole play); the gateway address was not added
+            quiet: true
+
+        - name: The boot-time address file (62-design-lab-gateway.yaml, no apply)
+          block:
+            - name: Address file written
+              ansible.builtin.copy:
+                dest: /etc/netplan/62-design-lab-gateway.yaml
+                mode: "0600"
+                content: |
+                  # Managed by ansible/playbooks/oob-gw.yml (ADR 0091). Read at boot only: the live address comes from ip addr add.
+                  network:
+                    version: 2
+                    ethernets:
+                      {{ oob_iface }}:
+                        addresses:
+                          - {{ design_lab_gw }}
+
+            - name: Netplan's merged view of the OOB leg (read only)
+              ansible.builtin.command: netplan get ethernets.{{ oob_iface }}.addresses
+              register: design_lab_netplan
+              changed_when: false
+
+            - name: The next boot keeps the OOB address and adds the design-lab gateway
+              ansible.builtin.assert:
+                that:
+                  - oob_gw_cidr in boot_addresses
+                  - design_lab_gw in boot_addresses
+                fail_msg: "netplan would bring {{ oob_iface }} up with {{ boot_addresses }}"
+                quiet: true
+              vars:
+                boot_addresses: "{{ design_lab_netplan.stdout | from_yaml | default([], true) | map('string') | list }}"
+          rescue:
+            - name: The file netplan does not merge as expected is removed (nothing was applied)
+              ansible.builtin.file:
+                path: /etc/netplan/62-design-lab-gateway.yaml
+                state: absent
+
+            - name: Stop before the address goes live
+              ansible.builtin.fail:
+                msg: >-
+                  /etc/netplan/62-design-lab-gateway.yaml did not merge into {{ oob_iface }} (netplan get:
+                  {{ design_lab_netplan.stdout | default('n/a') }}); it was removed and no address was added.
+
+        - name: The OOB leg's addresses as the kernel holds them now
+          ansible.builtin.command: ip -4 -o addr show dev {{ oob_iface }}
+          register: design_lab_addr_now
+          changed_when: false
+
+        - name: The design-lab gateway made live (ip addr add; no interface bounce)
+          ansible.builtin.command: ip addr add {{ design_lab_gw }} dev {{ oob_iface }}
+          when: ("inet " ~ design_lab_gw ~ " ") not in design_lab_addr_now.stdout
+          changed_when: true
 
     - name: "Unbound: forwarding resolver + lab names from ipam.yaml"
       ansible.builtin.template:

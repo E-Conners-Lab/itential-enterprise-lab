@@ -26,7 +26,8 @@ Everything this lab allocates lives inside **10.100.0.0/14** (10.100.0.0 -
 | 10.100.1.0/24 | Reserved for a second OOB VLAN if the flat /24 ever fills (ADR 0003) | Reserved |
 | 10.100.2.0/24 | *(released)* was the dev topology's Containerlab management, routed via `clab` (section 3.3, ADR 0063) | Released 2026-12-01 with the dev stack (ADR 0089) |
 | 10.100.3.0/24 | *(released)* was the dev topology's Containerlab in-band, host-internal to `clab` (ADR 0063) | Released 2026-12-01 with the dev stack (ADR 0089) |
-| 10.100.4.0/24 - 10.100.255.0/24 | Reserved for future management / service networks | Reserved |
+| 10.100.4.0/24 | **design-lab management** (EVE-NG `pnet1`, gateway `10.100.4.1` on `oob-gw`): the disposable labs of the separate design-lab project (section 3.4, ADR 0091) | Allocated 2026-12-01 |
+| 10.100.5.0/24 - 10.100.255.0/24 | Reserved for future management / service networks | Reserved |
 | 10.101.0.0/16 | Data-centre in-band (spine/leaf underlay, server VLANs, firewall transit) | Detailed in the network-topology phase |
 | 10.102.0.0/16 | Branch in-band (one /20 per branch) | Detailed in the network-topology phase |
 | 10.103.0.0/16 | WAN / transit (simulated ISP, tunnels, loopbacks) | Detailed in the network-topology phase |
@@ -181,6 +182,26 @@ the topology's point-to-point links, loopbacks and VLANs and never leaves the ho
 only inside the clab VM, on point-to-point container links, never routed anywhere: 198.51.100.0/24 (TEST-NET-2, the
 twin's "internet": clab-rtr1 Gi4 .2, the NAT's "EIP" .20) and 10.0.1.0/24 (inside the pinned AWS VPC range
 10.0.0.0/16, the twin's "VPC": the NAT .1, the twin .10). See `clab/README.md`.
+
+### 3.4 The design-lab management range: 10.100.4.0/24 (ADR 0091)
+
+The separate `design-lab` project builds one disposable EVE-NG lab per network design (`dsn-` names, management in VRF
+`MGMT`). Its nodes' management interfaces sit on `pnet1`, the same layer 2 as the OOB /24, but take their addresses from
+their own /24 so they never compete with the plan in section 3.2:
+
+- **Gateway:** `10.100.4.1`, a second address on `oob-gw`'s OOB leg (`vmbr1`), made live with `ip addr add` and
+  persisted in `/etc/netplan/62-design-lab-gateway.yaml`, which is checked with `netplan get` and never applied
+  (`netplan apply` on the lab's only gateway drops every flow, section 3.3).
+- **Who may reach whom (`oob-gw` forward chain):** the home LAN and the range reach each other (the workstation route
+  10.100.0.0/14 already covers it), and the range reaches the internet through the same NAT as the rest of the lab.
+  Anything from the range to the rest of the lab supernet is dropped, production's OOB hosts included; `oob-gw` itself
+  answers on its own addresses (DNS, NTP). `topology/ipam.yaml` `design_lab.oob_allow` lists the production hosts the
+  range may still open connections to: empty now, `iag-01` when design-lab's governed path arrives.
+- **What the drop is not:** it binds nodes that use their gateway, which is how design-lab renders every node (mask /24,
+  gateway .1). `pnet1` is one flat segment, so a node configured by hand with an OOB address reaches production hosts
+  without crossing `oob-gw`. A separate layer 2 would close that and was not chosen (ADR 0091).
+- **Not in this plan:** design-lab owns the slots, node addresses and MACs inside the /24. NetBox holds the prefix
+  (`netbox-seed.yml`, role `design-lab-mgmt`); design-lab's own NetBox projection (its MVP) adds anything else.
 
 ## 4. Lab DNS
 
