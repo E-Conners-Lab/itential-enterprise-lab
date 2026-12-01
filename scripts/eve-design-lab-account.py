@@ -264,7 +264,13 @@ def ensure_folder(admin: EveApi) -> None:
 
 def user_payload(password: str, pod: int) -> dict:
     return {"username": ACCOUNT["username"], "name": ACCOUNT["name"], "email": "", "password": password,
-            "role": role_api(ACCOUNT["role"]), "expiration": "-1", "pod": pod, "pexpiration": "-1"}
+            "role": role_api(ACCOUNT["role"]), "extauth": ACCOUNT["extauth"], "expiration": "-1", "pod": pod,
+            "pexpiration": "-1"}
+
+
+def extauth_ok(user: dict) -> bool:
+    """The account's authentication is the configured one (internal), or this EVE-NG does not report it."""
+    return user.get("extauth") in (None, ACCOUNT["extauth"])
 
 
 def manual_create_hint() -> str:
@@ -340,7 +346,7 @@ def ensure(host: str, admin_user: str, admin_password: str, rotate: bool) -> int
         if refusal:
             print(refusal)
             return 1
-        if not rotate and all(role_name(raw) == ACCOUNT["role"] for raw in views.values()):
+        if not rotate and extauth_ok(obj) and all(role_name(raw) == ACCOUNT["role"] for raw in views.values()):
             ensure_folder(admin)
             return settle(admin, host, password, write_ok=True, created=False)
     if not encoding_confirmed(admin):
@@ -356,10 +362,12 @@ def write_user(admin: EveApi, obj: dict | None, password: str) -> dict:
     if obj is None:
         pod = free_pod(admin.call("GET", "/users/").get("data") or {})
         answer = admin.call("POST", "/users", user_payload(password, pod))
-        print(f"asked EVE-NG to create {name} with role value {value!r}")
+        print(f"asked EVE-NG to create {name} with role value {value!r} and authentication {ACCOUNT['extauth']!r}")
     else:
-        answer = admin.call("PUT", f"/users/{name}", {**obj, "password": password, "role": value})
-        print(f"asked EVE-NG to set {name}'s password from Vault and role value {value!r}")
+        body = {**obj, "password": password, "role": value, "extauth": ACCOUNT["extauth"]}
+        answer = admin.call("PUT", f"/users/{name}", body)
+        print(f"asked EVE-NG to set {name}'s password from Vault, role value {value!r} and authentication "
+              f"{ACCOUNT['extauth']!r}")
     if answer.get("status") != "success":
         print(f"EVE-NG answered {answer.get('code')} {answer.get('message')} to that request")
     return answer
@@ -368,12 +376,18 @@ def write_user(admin: EveApi, obj: dict | None, password: str) -> dict:
 def settle(admin: EveApi, host: str, password: str, write_ok: bool, created: bool) -> int:
     """Read the role back and fail safe: a role other than account.role never stays behind."""
     name, role = ACCOUNT["username"], ACCOUNT["role"]
-    if current_user(admin) is None:
+    obj = current_user(admin)
+    if obj is None:
         print(manual_create_hint() if created else f"{name} is gone from EVE-NG: run make eve-design-lab-account again")
         return 1
     views, why = role_views(admin, host, password)
     if any(raw is not None and role_name(raw) != role for raw in views.values()):
         return remove_account(admin, host, password, views)
+    if not extauth_ok(obj):
+        print(f"{name} has authentication {obj.get('extauth')!r}, not {ACCOUNT['extauth']!r}: EVE-NG checks its login "
+              f"elsewhere, not against the Vault password. Set Authentication to Internal in the web UI (Management -> "
+              f"User management -> edit {name}), then run make eve-design-lab-account again (ADR 0093).")
+        return 1
     if any(raw is None for raw in views.values()):
         print(f"{name}'s role is not proven: {shown(views)}. {why or 'A view could not be read'}. {sessions_hint()}")
         return 1

@@ -32,7 +32,7 @@ class FakeEve:
     """Just enough of EVE-NG's API: users, folders, two protected labs with nodes, auth, logout and status."""
 
     def __init__(self) -> None:
-        self.users = {"admin": {"username": "admin", "role": "admin", "pod": 0, "name": "Admin"}}
+        self.users = {"admin": {"username": "admin", "role": "admin", "pod": 0, "name": "Admin", "extauth": "internal"}}
         self.passwords = {"admin": ADMIN_PW}
         self.folders = {"Shared"}
         self.create_ok = True
@@ -47,17 +47,24 @@ class FakeEve:
         self.refuse_logins: set[str] = set()  # e.g. the licence's admin sessions are all taken
         self.refusal = {"status": "fail", "code": 401, "message": "Invalid username or password"}
         self.status_data: dict = {"mem": 40, "disk": 60, "version": "6.5.0-27"}
+        # per-user authentication (extauth: internal, radius or ad): the owner's EVE-NG made the API's user an external
+        # one when the request named none (2026-12-01), and only an internal user logs in with its own password
+        self.default_extauth = "radius"
+        self.ignore_extauth = False
         self.logins: list[tuple[str, bool]] = []
         self.calls: list[tuple[str, str, str, dict | None]] = []
 
     def login(self, user: str, password: str) -> bool:
-        ok = user not in self.refuse_logins and self.passwords.get(user) == password
+        internal = (self.users.get(user) or {}).get("extauth", "internal") == "internal"
+        ok = user not in self.refuse_logins and self.passwords.get(user) == password and internal
         self.logins.append((user, ok))
         return ok
 
-    def _store(self, body: dict) -> dict:
+    def _store(self, body: dict, previous: dict | None = None) -> dict:
         user = {k: v for k, v in body.items() if k != "password"}
         user["role"] = self.stored_as.get(body["role"], body["role"])
+        if self.ignore_extauth or "extauth" not in body:
+            user["extauth"] = (previous or {}).get("extauth", self.default_extauth)
         return user
 
     def _users(self, method: str, name: str, body: dict | None) -> dict:
@@ -68,7 +75,7 @@ class FakeEve:
             shown = {**self.users[name], **({"role": self.admin_view_role} if self.admin_view_role else {})}
             return {**ok, "data": shown}
         if method == "PUT":
-            self.users[name] = self._store(body)
+            self.users[name] = self._store(body, self.users[name])
             self.passwords[name] = body["password"]
             return ok
         if method == "DELETE" and self.delete_ok:
@@ -179,8 +186,10 @@ def _user_writes(eve: FakeEve) -> list[tuple[str, str]]:
     return [(c[1], c[2]) for c in eve.calls if c[1] in ("POST", "PUT", "DELETE") and c[2].startswith("/users")]
 
 
-def _existing(eve: FakeEve, role: object, password: str = "temporary") -> None:
+def _existing(eve: FakeEve, role: object, password: str = "temporary", extauth: str | None = "internal") -> None:
     eve.users[_svc()] = {"username": _svc(), "role": role, "pod": 7, "name": "made by hand", "email": ""}
+    if extauth is not None:
+        eve.users[_svc()]["extauth"] = extauth
     eve.passwords[_svc()] = password
 
 
@@ -196,6 +205,7 @@ def test_the_account_settings() -> None:
     assert CONFIG["schemaVersion"] == 1
     assert licence == {"edition": "professional", "roles": ["admin"], "admin_sessions": 2}, "the owner's web UI"
     assert a["username"] == "svc-design-lab" and a["role"] == "admin", "the owner's decision: Professional has no other"
+    assert a["extauth"] == "internal", "only an internal user logs in with the Vault password"
     assert a["role"] in licence["roles"]
     assert a["folder"] == "/design-lab" and LAB_PATH.match(f"{a['folder']}/dsn-edge01.unl")
     assert a["password_length"] >= 32 and a["pod_range"][0] >= 1
@@ -246,6 +256,7 @@ def test_a_fresh_run_writes_vault_first_then_makes_the_folder_and_the_user(lab, 
     assert "design-lab" in eve.folders
     user = eve.users[_svc()]
     assert user["role"] == "admin" and user["expiration"] == "-1" and user["pod"] == 1
+    assert user["extauth"] == "internal", "created internal, not EVE-NG's external default"
     assert eve.passwords[_svc()] == password
     out = capsys.readouterr().out
     assert "proven: svc-design-lab logs in with the password in Vault and reads back as admin" in out
@@ -307,6 +318,7 @@ def test_rotate_writes_a_new_version_on_top_of_the_current_one_and_sets_it(lab) 
     assert _ensure() == 0
     old = vault.data["password"]
     assert _ensure(rotate=True) == 0
+    assert eve.users[_svc()]["extauth"] == "internal", "rotation keeps the account internal"
     assert vault.writes[-1]["options"] == {"cas": 1} and vault.version == 2
     assert vault.data["password"] != old and eve.passwords[_svc()] == vault.data["password"]
 
@@ -317,6 +329,36 @@ def test_a_vault_that_refuses_the_write_leaves_eve_ng_untouched(lab) -> None:
     assert _ensure() == 1
     assert not [e for e in events if e[0] == "eve" and e[1] in ("POST", "PUT")]
     assert _svc() not in eve.users
+
+
+def test_an_account_the_api_made_external_is_put_back_to_internal(lab, capsys) -> None:
+    """The owner's run of 2026-12-01: the API made svc-design-lab a RADIUS or AD user, so EVE-NG answered 90014."""
+    eve, vault, _ = lab
+    _stored(vault)
+    _existing(eve, "admin", VAULT_PW, extauth="radius")
+    assert _ensure() == 0
+    put = next(c for c in eve.calls if c[1] == "PUT")
+    assert put[3]["extauth"] == "internal" and eve.users[_svc()]["extauth"] == "internal"
+    assert "authentication 'internal'" in capsys.readouterr().out
+
+
+def test_an_extauth_the_put_does_not_change_is_reported_and_not_deleted(lab, capsys) -> None:
+    eve, vault, _ = lab
+    _stored(vault)
+    _existing(eve, "admin", VAULT_PW, extauth="ad")
+    eve.ignore_extauth = True
+    assert _ensure() == 1
+    out = capsys.readouterr().out
+    assert _svc() in eve.users and not [w for w in _user_writes(eve) if w[0] == "DELETE"]
+    assert "authentication 'ad', not 'internal'" in out and "Authentication to Internal" in out
+
+
+def test_an_eve_ng_that_does_not_report_extauth_is_not_put_on_every_run(lab) -> None:
+    eve, vault, _ = lab
+    _stored(vault)
+    _existing(eve, "admin", VAULT_PW, extauth=None)
+    eve.folders.add("design-lab")
+    assert _ensure() == 0 and not _user_writes(eve)
 
 
 def test_the_pod_is_the_lowest_free_one() -> None:

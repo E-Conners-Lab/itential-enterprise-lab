@@ -17,6 +17,11 @@ account:
   # cannot scope the account; design-lab's path guard and its waiver W-5 carry the scoping. With a role licence, editor
   # is the least role that creates, starts, stops and deletes labs (user cannot create one).
   role: admin
+  # EVE-NG Pro's per-user authentication: the API's extauth, "internal" on admin and on this account (read back
+  # 2026-12-01); the web UI's other choices are Radius and Active Directory. Only an internal user logs in with its own
+  # password, the one in Vault. The owner's EVE-NG made the API's user external when the request named none (login
+  # refused with 90014), so ensure sends it on every create and PUT and checks it.
+  extauth: internal
   # design-lab's labs live here (its spec 05: /design-lab/dsn-<id>.unl); the account script creates the folder
   folder: /design-lab
   password_length: 32

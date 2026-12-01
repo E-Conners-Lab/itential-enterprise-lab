@@ -150,3 +150,16 @@ sets. The next `make eve-design-lab-account` reads `admin` back in both views an
 eve-design-lab-probe` gives design-lab its V-06 lines. `tests/test_design_lab_eve_account.py` runs that exact case
 without a write, along with the fail-safe cases (another role read back after a create or PUT, a refused delete, a
 value the table lacks, a refused login, an editor under a role licence).
+
+**Applied, 2026-12-01: the account's authentication.** On the owner's runs that followed, EVE-NG refused
+`svc-design-lab`'s login with "Authentication failed: invalid username/password (90014)", although every PUT of the
+Vault password reported success. The web UI showed why: the API had created the account with external authentication
+(the choices are Internal, Radius and Active Directory), so EVE-NG never checked the password the script set. The owner
+switched it to Internal and pasted the Vault password; `make eve-design-lab-account` then proved the account (admin in
+both views) without a write, and `make eve-design-lab-probe` ran. Admin's `GET /api/users/<name>` names the setting
+`extauth` (`"internal"` on both `admin` and the account). So:
+
+6. **`account.extauth: internal`** in `eve/design-lab.yaml`. `ensure` sends it on every create and PUT, PUTs an account
+   that reads back with another value, and after a write reports one that still does, with the web-UI step, rather
+   than deleting it: a wrong authentication breaks the login but grants nothing beyond the role. An EVE-NG that does
+   not report `extauth` is not PUT on every run.
