@@ -24,7 +24,7 @@ IFACE_PATTERNS = {
     "ubuntu": (re.compile(r"^eth(\d+)$"), 0),
     "win11": (re.compile(r"^eth(\d+)$"), 0),
 }
-EVE_RAM_CEILING_MB = 115 * 1024
+EVE_RAM_SHARE_MB = 115 * 1024  # this repository's share of the 155 GB EVE-NG ceiling (ADR 0094)
 
 
 @pytest.fixture(scope="module")
@@ -170,8 +170,8 @@ def test_node_sizes_match_budget(topo: dict) -> None:
 
 def test_ram_within_eve_ceiling(topo: dict) -> None:
     total = sum(n["ram"] for n in topo["nodes"].values())
-    assert total + 6 * 1024 <= EVE_RAM_CEILING_MB, (
-        f"{total / 1024:.0f} GB of nodes + 6 GB host > 115 GB ceiling"
+    assert total + 6 * 1024 <= EVE_RAM_SHARE_MB, (
+        f"{total / 1024:.0f} GB of nodes + 6 GB host > this repository's 115 GB share"
     )
 
 

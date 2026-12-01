@@ -104,7 +104,8 @@ when they are usable. Give the routers several minutes before expecting SSH.
 - `br1-host01` can reach `dc1-srv01` at `10.101.10.10`, through the branch edge, over the IPsec tunnel, to
   the DC edge, and into the fabric.
 - NetBox's device, address and cable counts equal the YAML, and EVE-NG's link count does too.
-- Summed node RAM inside EVE-NG stays within the 115 GB internal ceiling.
+- Summed node RAM inside EVE-NG stays within this repository's 115 GB share of the internal ceiling (155 GB since
+  ADR 0094; the other 40 GB are the separate design-lab project's).
 
 ---
 
@@ -211,7 +212,7 @@ as a list where a dict is documented. The builder tolerates both. If you extend 
 | Palo Alto PA-VM | 11.1 — **not built**, `lab.firewalls: false` |
 | Windows 11 | 25H2 Enterprise evaluation, built unattended under OVMF + TPM 2.0, run on EVE-NG under QEMU 5.2.0 with `q35` and pflash OVMF, `e1000` NIC, SATA disk |
 | Linux endpoints | Ubuntu 24.04 golden image, `linux-ubuntu-24.04-server`, 1 GB, MTU 1400 on the data port |
-| Topology | 21 nodes, 29 links, 106 GB of a 115 GB internal ceiling |
+| Topology | 21 nodes, 29 links, 106 GB of this repository's 115 GB share (the ceiling is 155 GB since ADR 0094) |
 
 `show version` on one node per vendor is compared against the manifest by S3.6 on every run, so the table
 above cannot quietly stop being true.

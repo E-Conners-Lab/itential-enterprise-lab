@@ -164,11 +164,11 @@ c7() {
 import json, sys
 d = json.loads(sys.argv[1])["data"]
 total = sum(int(n.get("ram", 0)) for n in d.values())
-print(f"EVE-NG node RAM: {total/1024:.0f} GB (ceiling 115 GB incl. 6 GB host)")
+print(f"EVE-NG node RAM: {total/1024:.0f} GB (this repository's 115 GB share of the 155 GB ceiling, incl. 6 GB host)")
 sys.exit(0 if total + 6*1024 <= 115*1024 else 1)
 PY
 }
-check "S3.7 summed node RAM in EVE-NG within the 115 GB internal ceiling" c7
+check "S3.7 summed node RAM in EVE-NG within this repository's 115 GB share of the internal ceiling (ADR 0094)" c7
 
 # --- S3.8 each internet port (ADR 0068) is cabled, forwards, and is seen from the far side ------------------------
 # Three independent sources: EVE-NG's wiring (the cable), a ping from the port's VRF (the data plane), and the EVE-NG
