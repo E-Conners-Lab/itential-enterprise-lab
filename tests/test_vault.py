@@ -225,27 +225,12 @@ def test_the_netbox_adapter_stores_an_empty_password_so_the_ui_shows_no_default(
     assert netbox["properties"]["authentication"]["password"] == ""
 
 
-# --- verify/test-09a-vault-dev.sh: the dev tier's exit test (PID section 3) -------------------------------------------------
-VERIFY = ROOT / "verify" / "test-09a-vault-dev.sh"
+# --- verify/vaultcheck.py (the dev tier's exit test, verify/test-09a-vault-dev.sh, went with the dev stack: ADR 0088) -----
 VAULTCHECK = ROOT / "verify" / "vaultcheck.py"
 
 
-def test_the_exit_test_runs_in_verify_dev_and_never_in_verify() -> None:
-    assert VERIFY.exists() and VERIFY.stat().st_mode & 0o111, "test-09a must exist and be executable"
-    make = (ROOT / "Makefile").read_text()
-    start = make.index("verify-dev:")
-    verify_dev = make[start:make.index("\n\n", start)].splitlines()
-    assert "\tverify/test-09a-vault-dev.sh" in verify_dev
-    # the `-dev` suffix is what keeps verify/run.sh (make verify, production) from selecting it
-    assert VERIFY.name.endswith("-dev.sh")
-
-
-def test_the_exit_test_covers_s8_e14_and_e15() -> None:
-    text = VERIFY.read_text()
-    for check in ("S8.2a", "S8.2b", "S8.2c", "S8.2d", "S8.2e", "S8.3a", "S8.3b", "S8.3c", "S8.3d", "E14", "E15"):
-        assert f'check "{check} ' in text, check
-    assert " -k " not in text and "--insecure" not in text
-    # E14 unseals in a finally: a failing check must never leave the dev Vault sealed
+def test_e14_unseals_in_a_finally() -> None:
+    # E14 unseals in a finally: a failing check must never leave a Vault sealed
     assert "finally:" in VAULTCHECK.read_text().split("def c_sealed")[1].split("def ")[0]
 
 
@@ -293,14 +278,12 @@ def test_dev_approles_are_bound_to_the_pinned_vault_network_gateway() -> None:
     assert "subnet: ${VAULT_SUBNET" in compose and "gateway: ${VAULT_GATEWAY" in compose
 
 
-def test_the_c8000v_vendor_admin_is_removed_before_it_is_replaced_and_the_verify_proves_it() -> None:
+def test_the_c8000v_vendor_admin_is_removed_before_it_is_replaced() -> None:
     """IOS-XE refuses a `secret` for a user that already has a `password`: the vendor admin/admin (plain text) survived
-    the template on both dev routers until 2026-09-23. The template removes it first; S10.7 proves the refusal."""
+    the template on both dev routers until 2026-09-23. The template removes it first; S10.7 proved the refusal until
+    ADR 0088 retired the dev topology and its verify."""
     lines = (ROOT / "clab" / "configs" / "c8000v.cfg.j2").read_text().splitlines()
     assert lines.index("no username admin") + 1 == lines.index("username admin privilege 15 secret 0 {{ clab_password }}")
-    verify = (ROOT / "verify" / "test-12a-clab-dev.sh").read_text()
-    assert 'username="admin", password="admin"' in verify and '[ "$adm" = refused ]' in verify
-    assert "admin/admin refused on every node" in verify
     assert "admin`/`admin` login is refused on every node" in (ROOT / "docs" / "PID.md").read_text()
 
 

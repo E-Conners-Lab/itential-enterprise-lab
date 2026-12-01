@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 _SPEC = importlib.util.spec_from_file_location("wf_build_verify", ROOT / "itential" / "workflows" / "build.py")
@@ -19,15 +20,18 @@ _SPEC.loader.exec_module(build)
 build.LAYOUT_SEARCH = True  # this module compares builds against the committed JSON, canvas included (conftest turns it off)
 WF = json.loads((ROOT / "itential" / "workflows" / "verify-aws-vpn.json").read_text())
 TARGETS = build.VERSIONS["aws_vpn"]["targets"]
+# clab-rtr1 left versions.yaml with the dev stack (ADR 0088); its entry stays the fixture for a target with no AWS
+# deployment of its own, the path the plan still carries
+TWIN = yaml.safe_load((ROOT / "tests" / "fixtures" / "clab-rtr1.yaml").read_text())["aws_vpn_target"]
 CDP = Path(os.environ.get("CDP_DIR") or Path.home() / "PycharmProjects" / "cloud-devops-pipeline") / "itential"  # a checkout at the pin
 
 
 
-# The twin's window is closed since ADR 0070 (2026-10-04), so the generated tables leave it out; its plan path (a target
-# with no AWS deployment) is still the code a twin would take, so these tests hand the plan a table that includes it.
+# The twin's window closed with ADR 0070 (2026-10-04) and it left with the dev stack (ADR 0088), so the generated tables
+# leave it out; its plan path (a target with no AWS deployment) is still the code a twin would take, so these tests
+# hand the plan a table that includes it.
 def _with_twin(table: dict, keys: tuple) -> dict:
-    entry = build.VERSIONS["aws_vpn"]["targets"]["clab-rtr1"]
-    return {**table, "clab-rtr1": {k: entry[k] for k in keys if k in entry}}
+    return {**table, "clab-rtr1": {k: TWIN[k] for k in keys if k in TWIN}}
 
 def envelope(rc: int | None, out: dict | None = None) -> dict:
     """What runService publishes: {id, jsonrpc, result: {return_code, stdout_json}}."""
@@ -109,7 +113,7 @@ def test_the_code_the_gateway_runs_is_the_judge_tested_here(d: dict) -> None:
 
 
 def test_the_twin_reads_its_pinned_outputs_and_needs_no_terraform() -> None:
-    entry = TARGETS["clab-rtr1"]
+    entry = TWIN
     plan = _run(build.LAB_EDGE_PLAN_CODE, {"targets": _with_twin(build.VERIFY_TARGETS, ("target", "outputs", "username", "monitor", "netbox")), "target": "clab-rtr1"})
     assert plan["need_outputs"] is False and plan["monitor"] == "none" and plan["monitor_params"] is None
     assert plan["ready"] is True and plan["reason"] == ""

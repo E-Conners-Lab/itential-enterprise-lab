@@ -363,7 +363,7 @@ Conventions: **Placement** is Proxmox VM (OpenTofu + Ansible), k3s (Helm/Kustomi
   10. *(1.30)* BGP: the eBGP session between the router and switch pair and both iBGP sessions are Established, and the switches' VLAN /27s are in the second router's table.
   11. *(1.30)* VLANs 10 and 20 are active on both switches and carried on the trunk between them.
   12. *(1.30)* Routes: `oob-gw` and `itential-dev` route 10.100.2.0/24 via 10.100.0.224, and the `clab` VM's RAM use stays under its budget line.
-- **Verification:** `verify/test-11-containerlab.sh` (criteria 1-5, phase 12); `verify/test-12a-clab-dev.sh` (criteria 6-12, amendment 1.30).
+- **Verification:** `verify/test-11-containerlab.sh` (criteria 1-5, phase 12). Criteria 6-12 *(retired 1.55, ADR 0088)*: the dev topology and `clab` are retired with the dev stack and `verify/test-12a-clab-dev.sh` is deleted; criteria 1-5 lose their host and must choose a new one before phase 12 starts.
 
 ---
 
@@ -387,7 +387,12 @@ Conventions: **Placement** is Proxmox VM (OpenTofu + Ansible), k3s (Helm/Kustomi
 
 ---
 
-### S12 — Copilot prototyping tier: dev stack and read-only production access (amendment 1.30, ADR 0063)
+### S12 — Copilot prototyping tier: dev stack and read-only production access (amendment 1.30, ADR 0063) — RETIRED (amendment 1.55, ADR 0088)
+
+> **Retired 2026-11-30 (ADR 0088).** The dev stack and `clab` are stopped, not deleted, and production is the only
+> Platform. `svc-copilot` and `copilot-readonly` stay on production (ADR 0080 reads through them). Criteria 1-6 and 9
+> describe the retired sandbox; 7 and 8 ran only inside the deleted `verify/test-05b-dev-copilot.sh` (`PROD=1`), so
+> production's `svc-copilot` boundary has no verify until a production-only one is written.
 
 - **Purpose:** somewhere GitHub Copilot can build Itential assets against real devices without being able to change production, and a read-only view of production for it to learn from.
 - **Placement:** VM 205 `itential-dev` (10.100.0.65, 8 vCPU / 24 GB / 160 GB, alias `mcp-dev`), built by the Phase 5-6 plays with `ansible/playbooks/vars/itential-dev.yml`; its devices are the Containerlab topology `dev` on `clab` (S10 criteria 6-12). Production is the S11 environment, unchanged except for the `svc-copilot` account, its group and three custom roles.
@@ -402,7 +407,7 @@ Conventions: **Placement** is Proxmox VM (OpenTofu + Ansible), k3s (Helm/Kustomi
   7. `svc-copilot` on production logs in with roles that are a subset of the role oracle; it can list workflows, is refused (401/403, never 200 or 404) when deleting one, cannot read inventory nodes, and a Configuration Manager device read returns no `AUTOMATION_PASSWORD`.
   8. The production fingerprint (`verify/prod-snapshot.py --compare`) equals the snapshot taken before the dev build, except the documented additions of the Copilot roles and group.
   9. `mcp-dev` from the Mac: `tools/list` includes `get_health` and excludes `describe_inventory` and `get_devices`, and `get_health` returns the pinned version.
-- **Verification:** `verify/test-05b-dev-copilot.sh`, run by `make verify-dev` and never by `make verify`: a sandbox that is torn down must not turn the production verify red.
+- **Verification:** none since 1.55: `verify/test-05b-dev-copilot.sh` and `make verify-dev` were deleted by ADR 0088.
 
 ### S13 — AWS site-to-site VPN run by Itential (amendment 1.36, ADR 0068)
 
@@ -829,15 +834,15 @@ at the end of Phase 2 and this table amended.
 | 6 | `phase-6/flowai` (+ `phase-6/netbox-enrichment`, ADR 0048) | `verify/test-06-flowai.sh`, `verify/test-06b-platform.sh`, `verify/test-06c-netbox.sh` | Provider key in `.env`; Ollama on the Mac Mini optional (ADR 0037) |
 | 7 | `phase-7/observability` | `verify/test-07-observability.sh` | none |
 | 8 | `phase-8/platform-ha2` | `verify/test-08-platform-ha2.sh` | `aws sso login` for the image pulls; approve the retirement of VM 205 |
-| 9a *(1.34)* | `phase-9a/vault` | `verify/test-09a-vault.sh` (production: S8.2, S8.3) and `verify/test-09a-vault-dev.sh` (dev tier, `make verify-dev`: S8.2, S8.3, E14, E15) | Hold the Vault unseal material; run `make vault-unseal` after any restart of the Vault pod |
+| 9a *(1.34)* | `phase-9a/vault` | `verify/test-09a-vault.sh` (production: S8.2, S8.3) and, until 1.55 (ADR 0088), `verify/test-09a-vault-dev.sh` (dev tier: S8.2, S8.3, E14, E15) | Hold the Vault unseal material; run `make vault-unseal` after any restart of the Vault pod |
 | 9b *(1.34, deferred 1.35)* | - | none: deferred (S8.4, S8.5 not pursued, ADR 0065 amendment) | none |
 | 9 | `phase-9/config-secrets-code` | `verify/test-09-config-secrets-code.sh` (S8.1: Oxidized and Gitea) | none |
 | 10 | `phase-10/identity` | `verify/test-10-identity.sh` | none (Windows dropped, ADR 0050) |
 | 11 | `phase-11/ddi` | `verify/test-11-ddi.sh` | none (BIND9 + Kea from NetBox; NIOS joins in the firewall track) |
 | 12 | `phase-12/containerlab` | `verify/test-12-containerlab.sh` | Download cEOS-lab (arista.com account) |
 | 13 | `phase-13/firewall-track` | `verify/test-13-firewall-track.sh` | NIOS eval + console licence, PA-VM 11.1 to `/srv/images/pa-vm`, Panorama + evaluation licence |
-| `clab-dev` *(1.30)* | `feat/dev-stack-clab` | `verify/test-12a-clab-dev.sh` (S10.6-S10.12, `make verify-dev`) | none: the C8000v and vEOS-lab qcow2 are copied from EVE-NG by `images/fetch.sh c8000v` and `veos` (manual step 13b) |
-| `dev-stack` *(1.30)* | `feat/dev-stack-clab` | `verify/test-05b-dev-copilot.sh` (S12, `make verify-dev`) | `aws sso login` before image pulls (manual step 6); the Mac Mini awake for `ollama-mac` (ADR 0060); `make copilot-prod` is a separate, owner-approved production step |
+| `clab-dev` *(1.30, retired 1.55)* | `feat/dev-stack-clab` | none since ADR 0088 (was `verify/test-12a-clab-dev.sh`, S10.6-S10.12) | none: the C8000v and vEOS-lab qcow2 are copied from EVE-NG by `images/fetch.sh c8000v` and `veos` (manual step 13b) |
+| `dev-stack` *(1.30, retired 1.55)* | `feat/dev-stack-clab` | none since ADR 0088 (was `verify/test-05b-dev-copilot.sh`, S12) | `aws sso login` before image pulls (manual step 6); the Mac Mini awake for `ollama-mac` (ADR 0060); `make copilot-prod` is a separate, owner-approved production step |
 | `aws-vpn` *(1.36)* | `phase-aws-vpn/*`, one PR per step (ADR 0068) | `verify/test-13a-aws-vpn.sh` (S13, opt-in `AWS_VPN=1`) | Delete the stale `errored.tfstate` and `apply.tfplan` in `cloud-devops-pipeline`; set the router master key once (`key config-key password-encrypt`); confirm the SNS subscription e-mail after the first apply; approve every Terraform plan in Work Center |
 
 Order as of amendment 1.18 (ADR 0050, 0053): the production Platform (HA2) comes right after observability, then the image-free phases, then one firewall track.
@@ -877,6 +882,7 @@ the verify log path and any ADRs added.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.55 | 2026-11-30 | ADR 0088 (owner): the dev stack is retired and production is the only Platform. `itential-dev` (VM 205) and `clab` (VM 230) are stopped with onboot=0, not deleted; their addresses and the two Containerlab prefixes are held `deprecated`, NetBox keeps the VMs as `decommissioning`, `make up` no longer builds them and every dev target refuses. S12 and S10 criteria 6-12 are retired; `verify-dev` and its four scripts are deleted; `clab-rtr1` leaves the AWS VPN and revert-push targets. Phase 12's CI twin loses its host. Evidence: the whole AWS VPN cycle ran from production with both VMs off (2026-12-01 UTC) |
 | 1.54 | 2026-10-11 | ADR 0081 (proposed): the Platform explains its workflows in conversation. The agent `platform-guide` (Claude, with a local twin) has one read-only tool, `Describe for an Agent`: the same service without a card, publishing only the guide and a summary; the service gains the list of every workflow (`--action list`) and one argument for the agent (`--which`). The eval set `scripts/eval-platform-guide.py` is the acceptance: facts from the committed documents, the one tool called, nothing invented. S16 criterion 6. |
 | 1.53 | 2026-10-11 | ADR 0080 decision 6 built: `Describe Job` lays one job's run over its workflow's steps (the path with the branches answered, where it waits or stopped, what it said, the tasks that ran, the chart with the run marked). The same service, action `job`: two reads (the job record, the stored workflow by its name), the words from the stored workflow while it matches the job's tasks and arrows. S16 criterion 5. Also decision 5 as built: the chart goes into the card as a data-URI image, because Work Center strips inline SVG (#168). |
 | 1.52 | 2026-10-11 | ADR 0080 (proposed): the Platform describes its own workflows. `Describe Workflow` runs the guide's walker (PR #162) on the Gateway against the stored document, read by a new read-only executable service on this repository (`platform-describe`, pinned by commit, logging in as `svc-copilot`), and shows the guide on a Work Center card. New S16; Describe Job and the agent tools follow. |

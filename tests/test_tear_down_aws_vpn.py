@@ -23,6 +23,9 @@ TD = json.loads((ROOT / "itential" / "workflows" / "tear-down-aws-vpn.json").rea
 TASKS = TD["tasks"]
 TR = TD["transitions"]
 VERSIONS = build.VERSIONS
+# clab-rtr1 left versions.yaml with the dev stack (ADR 0088); its entry stays the fixture for a target with no AWS
+# deployment, the path the plan still carries
+TWIN = yaml.safe_load((ROOT / "tests" / "fixtures" / "clab-rtr1.yaml").read_text())
 
 
 def _reach(start: str) -> set[str]:
@@ -41,13 +44,18 @@ def _run(code: str, data: dict) -> dict:
     return json.loads(run.stdout)
 
 
+def _entry(target: str) -> dict:
+    return TWIN["aws_vpn_target"] if target == "clab-rtr1" else VERSIONS["aws_vpn"]["targets"][target]
+
+
 def _plan(d: dict, twin: bool = False) -> dict:
-    """`twin`: a table that includes clab-rtr1, whose window is closed since ADR 0070 - its path (no AWS deployment)
-    is still the code a twin would take."""
-    entry = VERSIONS["aws_vpn"]["targets"]["clab-rtr1"]
+    """`twin`: tables that include clab-rtr1 (tests/fixtures, retired with the dev stack by ADR 0088) - its path (no
+    AWS deployment) is still the code a twin would take."""
+    entry = TWIN["aws_vpn_target"]
     targets = {**build.TEARDOWN_TARGETS, "clab-rtr1": {k: entry[k] for k in ("target", "username", "monitor")}} \
         if twin else build.TEARDOWN_TARGETS
-    return build.teardown_plan(d, targets, build.REVERT_TARGETS, build.TEARDOWN_REVERT_MINUTES, build.LAB_EDGE_TIMEOUT)
+    revert = {**build.REVERT_TARGETS, "clab-rtr1": TWIN["revert_push_target"]} if twin else build.REVERT_TARGETS
+    return build.teardown_plan(d, targets, revert, build.TEARDOWN_REVERT_MINUTES, build.LAB_EDGE_TIMEOUT)
 
 
 def _removal(target: str, rc: int = 0, lines: str = "no interface Tunnel10\n") -> dict:
@@ -61,7 +69,7 @@ def _removal(target: str, rc: int = 0, lines: str = "no interface Tunnel10\n") -
 @pytest.mark.parametrize("target, aws", [("dc1-wan01", True), ("clab-rtr1", False)])
 def test_the_first_call_gives_the_lab_edge_params_and_whether_aws_follows(target: str, aws: bool) -> None:
     p = _plan({"target": target}, twin=target == "clab-rtr1")
-    entry = VERSIONS["aws_vpn"]["targets"][target]
+    entry = _entry(target)
     assert p["ok"] and p["aws"] is aws
     assert p["removal"] == {"action": "removal", "target_json": json.dumps(entry["target"]), "timeout": "120"}
     assert p["absent"] == {"action": "absent", "target_json": json.dumps(entry["target"]), "username": entry["username"],
@@ -83,7 +91,7 @@ def test_the_second_call_pushes_the_removal_lines_with_the_routers_own_checks() 
 
 @pytest.mark.parametrize("d, says", [
     ({"target": "br1-wan01"}, "is not a router Tear Down may change"),
-    ({"target": "clab-rtr1"}, "is not a router Tear Down may change"),  # closed with dev's AWS access (ADR 0070)
+    ({"target": "clab-rtr1"}, "is not a router Tear Down may change"),  # closed by ADR 0070, retired by ADR 0088
     ({"target": "dc1-wan01", "removal": _removal("dc1-wan01", rc=1)}, "gave no lines"),
     ({"target": "dc1-wan01", "removal": _removal("clab-rtr1")}, "gave no lines"),  # an answer for another router
     ({"target": "dc1-wan01", "removal": _removal("dc1-wan01", lines="")}, "gave no lines"),

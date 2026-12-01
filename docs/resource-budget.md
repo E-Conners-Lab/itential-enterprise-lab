@@ -27,7 +27,7 @@ disk (VM 110 NetBox and VM 300 EVE-NG).
 | `k3s-01` | 3 | Ubuntu 24.04 cloud | 4 | 12 | 80 | 30 GB OS + 50 GB Longhorn |
 | `k3s-02` | 3 | Ubuntu 24.04 cloud | 4 | 12 | 80 | |
 | `k3s-03` | 3 | Ubuntu 24.04 cloud | 4 | 12 | 80 | |
-| 205 `itential-dev` | 5 | Ubuntu 24.04 cloud | 8 | 24 | 160 | dev stack for Copilot prototyping, returned by ADR 0063 (2026-09-16) under a new name. The VM `itential` was retired 2026-09-10 at S11.8 (ADR 0053); its names `itential` and `mcp` stay with production |
+| 205 `itential-dev` | 5 | Ubuntu 24.04 cloud | 8 | 24 | 160 | dev stack for Copilot prototyping, returned by ADR 0063 (2026-09-16) under a new name; **retired 2026-11-30 (ADR 0088): stopped, onboot=0, its RAM free; counted here until its disk is deleted**. The VM `itential` was retired 2026-09-10 at S11.8 (ADR 0053); its names `itential` and `mcp` stay with production |
 | `nios` | 13 | NIOS 9.0.8 IB-V825 | 2 | 16 | 150 | vendor minimum for IB-V825 with the resizable image |
 | `ddi-fallback` | 11 | Ubuntu 24.04 cloud | 2 | 2 | 20 | BIND9 + Kea containers, host networking |
 | `panorama` | 13 | Panorama 11.1 | 8 | 16 | 141 | 81 system + 60 log disk; Management Only mode accepted; **lever 2 pulled with ADR 0053 (24 -> 16 GB)**. Vendor floor is 16/64, EVE-NG and community run 8/16 (manifest 2.2) |
@@ -42,7 +42,7 @@ disk (VM 110 NetBox and VM 300 EVE-NG).
 | `redis-03` | 8 | Ubuntu 24.04 cloud | 1 | 2 | 16 | Redis 7.4 + Sentinel |
 | `iag-01` | 8 | Ubuntu 24.04 cloud | 4 | 6 | 60 | Gateway 5 cluster (gateway5, etcd, runner) |
 | `tools-01` | 8 | Ubuntu 24.04 cloud | 4 | 8 | 40 | MCP server, Ollama (in-lab model) |
-| `clab` | 12 | Ubuntu 24.04 cloud | 8 | 20 | 60 | VM 230, CPU type `host` for nested KVM. Docker + Containerlab, built now for the dev topology (ADR 0063): 2 C8000v (~4 GB each) + 2 vEOS-lab (4 GB each, as in EVE-NG; 16 -> 20 GB on 2026-09-17 after the switches ran out of memory at 2 GB), all vrnetlab in nested KVM (ADR 0063 amendment 2026-09-16); the S10 cEOS CI twin later |
+| `clab` | 12 | Ubuntu 24.04 cloud | 8 | 20 | 60 | VM 230, CPU type `host` for nested KVM. Docker + Containerlab, built now for the dev topology (ADR 0063): 2 C8000v (~4 GB each) + 2 vEOS-lab (4 GB each, as in EVE-NG; 16 -> 20 GB on 2026-09-17 after the switches ran out of memory at 2 GB), all vrnetlab in nested KVM (ADR 0063 amendment 2026-09-16); **retired 2026-11-30 (ADR 0088): stopped, onboot=0, its RAM free; counted until its disk is deleted**, and the S10 cEOS CI twin must find another host |
 | **Total** | | | **95** | **300** | **1,455** | dc01 removed (ADR 0050), Panorama 16 GB (lever 2), the eleven S11 VMs added and VM 205 retired at S11.8 (ADR 0053), VM 205 back as `itential-dev` (ADR 0063): +8 vCPU / 24 GB / 160 GB |
 | Ceiling | | | 108 | 300 | 1,500 | VMs only; the 200 GB `/srv/images` thin LV takes the pool's allocation to 1,655, which only thin provisioning allows: disk is thin, usage decides (section 1) |
 | **Headroom** | | | **13 vCPU** | **0 GB** | plan; the dev stack's return took the 8 GB that S11.8 gave back plus the 16 GB the ceiling was raised by (ADR 0063), and the vEOS fix the 4 GB it was raised by again (2026-09-17) |

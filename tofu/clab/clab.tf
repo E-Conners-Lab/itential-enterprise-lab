@@ -9,8 +9,10 @@ resource "proxmox_virtual_environment_vm" "clab" {
   name        = var.vm.name
   description = "Containerlab dev topology: 2 C8000v + 2 vEOS (vrnetlab) for the itential-dev stack (PID S10, ADR 0063)"
   tags        = ["phase-12", "clab"]
-  on_boot     = true
-  started     = true
+  # Retired (ADR 0088, 2026-11-30): the owner stopped the VM and set onboot=0; it is not deleted. Declared the same
+  # way here, so a plan shows no drift and an apply cannot start it again.
+  on_boot = false
+  started = false
 
   clone {
     vm_id = var.template_vm_id

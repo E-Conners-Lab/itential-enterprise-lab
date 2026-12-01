@@ -4,8 +4,8 @@
 `verify/results/`. Results are committed: they are the evidence a phase is done.
 
 Dev-tier scripts are the exception (ADR 0063): a script with the word `dev` in its name after
-the test number (`test-05b-dev-copilot.sh`, `test-12a-clab-dev.sh`) is never selected by
-`verify/run.sh` or `make verify`; `make verify-dev` runs them. `verify/run.sh --list` prints the
+the test number (the dev tier's, deleted with it by ADR 0088) is never selected by
+`verify/run.sh` or `make verify`; none is left. `verify/run.sh --list` prints the
 selection without running anything.
 
 Tests that need a live AWS deployment are opt-in (PID S13): `test-13a-aws-vpn.sh` (production, ADR 0070) does

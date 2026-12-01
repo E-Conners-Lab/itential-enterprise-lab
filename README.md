@@ -61,8 +61,8 @@ step by step in the [workflow guide](docs/workflows/README.md).
 ## Verification
 
 `make verify` runs every `verify/test-*.sh` against production and writes a timestamped log to `verify/results/`;
-a service is only "verified" once its test has passed and that log is committed. `make verify-dev` covers the dev
-tier, and `make prod-snapshot` fingerprints production (GET-only) before and after any change.
+a service is only "verified" once its test has passed and that log is committed. Production is the only Platform
+(ADR 0088), and `make prod-snapshot` fingerprints it (GET-only) before and after any change.
 
 ## Phase and service status
 
@@ -95,7 +95,7 @@ Phases are delivered in the order fixed by ADR 0008. Service specs and acceptanc
 | mcp | - | Production's MCP server on its own account behind an allowlist, with Vault-signed tokens over TLS (ADR 0083) | running (PR #183, #185, #186, #217, #218, #220) |
 | skills lab | - | The skills eval suite's scratch lab, accounts and governed device path (ADR 0084) | running (PR #189-#192, #194-#203, #210, #214) |
 | aws-vpn roadmap | - | ServiceNow change requests for person-started changes, the plan review on Deploy's card and the Cloud Concierge (ADR 0085); drift and cost watch next | running (PR #204-#209, #215, #216, #219, #221, #222) |
-| dev | - | The Copilot prototyping tier (ADR 0063): `itential-dev` with its own Vault and the local model, Containerlab topology `dev`, `svc-copilot` read-only on production; `make verify-dev` | running (PR #41-#57) |
+| dev | - | The Copilot prototyping tier (ADR 0063): `itential-dev` with its own Vault and the local model, Containerlab topology `dev`, `svc-copilot` read-only on production | retired 2026-11-30 (ADR 0088): both VMs stopped, not deleted; production is the only Platform |
 
 ## What is running
 
@@ -108,7 +108,7 @@ Every name resolves through the lab's own resolver on `10.100.0.1`; run
 | Itential Platform | `https://itential.lab.internal` | nginx on `iap-lb`, in front of the Platform nodes |
 | Vault | `https://vault.lab.internal:8200` | the lab's credentials; `make vault-status`, and the owner unseals it after a restart |
 | MCP server | `https://mcp.lab.internal:8000/mcp` | on the tools VM; `.mcp.json` points Claude Code at it, with a Vault-signed token per machine (ADR 0083) |
-| Dev stack (Copilot) | `https://itential-dev.lab.internal`, `http://mcp-dev.lab.internal:8000/mcp` | the sandbox of ADR 0063; nothing here is production |
+| Dev stack (Copilot) | *(retired, ADR 0088)* `itential-dev.lab.internal`, `mcp-dev.lab.internal` | stopped 2026-11-30; the names still resolve to the held addresses until the disks are deleted |
 | NetBox | `http://netbox.lab.internal:8080` | the network source of truth |
 | Grafana | `https://grafana.lab.internal` | lab dashboards and the official Itential Platform Monitoring dashboard |
 | Prometheus / Alertmanager | `https://prometheus.lab.internal`, `https://alertmanager.lab.internal` | metrics and the lab alert rules |
@@ -129,7 +129,7 @@ k8s/            Helm values and manifests: platform, observability, vault
 ansible/        guest OS and application configuration; playbooks/ holds itential.yml, platform.yml, flowai.yml,
                 vault*.yml and netops-knowledge.yml (the knowledge service on k3s)
 eve/            EVE-NG REST API client and topology builder
-clab/           the dev tier's Containerlab topology and device templates
+clab/           the retired dev tier's Containerlab topology and device templates (ADR 0088: dormant)
 itential/       the platform as documents: versions.yaml (the oracle), workflows/, golden-config/, command-templates/,
                 lcm/, forms/, integrations/, agents/, vault/, ha2/ (production's own oracle and Compose templates),
                 portal/ (the AWS VPN page), gateway5-runner/ (the runner image), and the service accounts' roles in

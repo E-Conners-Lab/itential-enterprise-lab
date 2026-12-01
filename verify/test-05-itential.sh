@@ -11,7 +11,7 @@
 #   ONLY="S4.1 S4.7" verify/test-05-itential.sh
 # S4.2-S4.4 use the EVE-NG devices and write NetBox, S4.6 measures the production Platform node, and dev has
 # no ServiceNow, so every other criterion either fails there or reaches production. Dev's own checks are in
-# verify/test-05b-dev-copilot.sh. With no overrides the names are production's, exactly as before.
+# verify/test-05b-dev-copilot.sh (deleted with the dev tier, ADR 0088). With no overrides the names are production's, exactly as before.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [ -f .env ] || { echo "missing .env"; exit 1; }

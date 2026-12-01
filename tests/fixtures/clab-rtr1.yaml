@@ -1,0 +1,45 @@
+# clab-rtr1 as itential/versions.yaml held it until ADR 0088 retired the dev stack (2026-11-30): the AWS twin's router on
+# the clab VM, the only target without an AWS deployment of its own (monitor: none, the AWS end's outputs pinned). The
+# workflows still carry that path, so the tests that prove it hand them this entry instead of a live one. Copied
+# verbatim; nothing in the lab reads this file.
+aws_vpn_target:
+  window: closed
+  username: automation
+  monitor: none
+  psk_path: devices/aws-vpn-clab-rtr1
+  target:
+    name: clab-rtr1
+    fvrf: INET
+    tunnel_source: GigabitEthernet4
+    front_door_ip: 198.51.100.2
+    loopback_ip: 10.100.3.201
+    router_inner: 169.254.10.1/30
+    aws_inner: 169.254.10.2/30
+    vpc_cidr: 10.0.0.0/16
+    vpc_private_prefixes: [10.0.64.0/20, 10.0.80.0/20]
+    lab_prefixes: [10.100.3.0/24]
+    local_id: lab-edge.lab.internal
+    remote_id: aws-vpn.lab.internal
+    peer_rule: pinned
+    peer_pinned: 198.51.100.20
+    bgp_asn: 65010
+    inside_interfaces: [GigabitEthernet2, GigabitEthernet3]
+    unzoned_interfaces: [GigabitEthernet1, GigabitEthernet4]
+    mgmt_host: 10.100.2.11
+    tunnel_description: IPsec VTI to AWS (Hand Off AWS VPN)
+  outputs:
+    strongswan_eip: 198.51.100.20
+    strongswan_private_ip: 10.0.1.10
+    tunnel_local_inner: 169.254.10.2/30
+    tunnel_remote_inner: 169.254.10.1/30
+    vpc_private_prefixes: [10.0.64.0/20, 10.0.80.0/20]
+revert_push_target:
+  mgmt_host: 10.100.2.11
+  username: automation
+  password_alias: lab-automation-password
+  teardown_checks:
+    bgp_established: [10.100.3.202, 10.100.3.3]
+    pings:
+      - {target: 10.100.3.202, source: Loopback0, min_percent: 80}
+      - {target: 10.100.3.3, min_percent: 80}
+    settle_seconds: 60

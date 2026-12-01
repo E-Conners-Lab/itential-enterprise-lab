@@ -72,7 +72,8 @@ def test_prefixes_inside_supernet_and_not_forbidden(ipam: dict) -> None:
         assert net.subnet_of(SUPERNET), f"{net} is outside {SUPERNET}"
         for bad in FORBIDDEN:
             assert not net.overlaps(bad), f"{net} overlaps forbidden {bad}"
-        assert row["status"] in ("container", "active", "reserved")
+        # deprecated: retired and held, not released (ADR 0088: the dev stack's prefixes while its disks remain)
+        assert row["status"] in ("container", "active", "reserved", "deprecated")
 
 
 def test_oob_prefix_present(ipam: dict) -> None:
@@ -83,13 +84,16 @@ def test_oob_prefix_present(ipam: dict) -> None:
 def test_clab_prefixes(ipam: dict) -> None:
     """ADR 0063: the Containerlab dev topology has a routed management /24 and a host-internal in-band /24.
     Neither may be 10.100.1.0/24, which ADR 0003 keeps for a second OOB VLAN, and neither may overlap the OOB
-    /24 or each other - an overlap would make the static route on oob-gw swallow live lab addresses."""
+    /24 or each other - an overlap would make the static route on oob-gw swallow live lab addresses.
+    ADR 0088 retired the topology: both are held as `deprecated` (oob-gw still routes the mgmt /24 to the stopped
+    clab) until the owner deletes its disk; the same non-overlap rules hold while they are held."""
     by_role = {r["role"]: r for r in ipam["prefixes"]}
     assert "clab-management" in by_role and "clab-inband" in by_role, "the clab prefixes are missing (ADR 0063)"
     mgmt = ipaddress.ip_network(by_role["clab-management"]["prefix"])
     inband = ipaddress.ip_network(by_role["clab-inband"]["prefix"])
     assert mgmt == ipaddress.ip_network("10.100.2.0/24") and inband == ipaddress.ip_network("10.100.3.0/24")
-    assert by_role["clab-management"]["status"] == "active", "the mgmt prefix is routed and in use"
+    assert by_role["clab-management"]["status"] == by_role["clab-inband"]["status"] == "deprecated", \
+        "retired with the dev stack and held, not released (ADR 0088)"
     second_oob = ipaddress.ip_network("10.100.1.0/24")
     for net in (mgmt, inband):
         assert net.subnet_of(SUPERNET), f"{net} is outside {SUPERNET}"

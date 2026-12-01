@@ -7,6 +7,10 @@ run from changing production, and these tests hold both:
 2. Every variable the dev overlay sets is read with `| default(<what production has always done>)`, and the
    production overlay sets none of them, so production's behaviour cannot drift because the dev stack exists.
 
+The dev stack is retired (ADR 0088, 2026-11-30) and its recipe dormant until the owner's disk decision. The overlay and
+its `| default(...)` reads still sit in the task files production's replay runs, so these tests keep holding them until
+the release PR removes both; tests/test_dev_stack_retired.py holds the retired state itself.
+
 They run in CI with no lab access.
 """
 
@@ -430,9 +434,11 @@ def test_netbox_registers_the_dev_vm_and_clab_only() -> None:
     play = yaml.safe_load((PLAYS / "netbox-vms.yml").read_text())[0]
     vms = {v["name"]: v for v in play["vars"]["vms"]}
     assert vms["itential-dev"] == {"name": "itential-dev", "vcpus": 8, "memory": 24576, "disk": 160,
-                                   "role": "itential-host", "ips": ["10.100.0.65"], "tags": ["phase-5"]}
+                                   "role": "itential-host", "ips": ["10.100.0.65"], "tags": ["phase-5"],
+                                   "status": "decommissioning"}  # retired, ADR 0088
     assert vms["clab"] == {"name": "clab", "vcpus": 8, "memory": 20480, "disk": 60,
-                           "role": "clab-host", "ips": ["10.100.0.224"], "tags": ["phase-12"]}
+                           "role": "clab-host", "ips": ["10.100.0.224"], "tags": ["phase-12"],
+                           "status": "decommissioning"}
     vm = ITENTIAL["vm"]
     assert (vm["cores"], vm["memory_mb"], vm["disk_gb"], vm["ip"]) == (8, 24576, 160, "10.100.0.65")
     assert "itential" not in vms and "mcp" not in vms, "production's service names are not VMs"
@@ -456,17 +462,6 @@ def test_no_netbox_group_is_named_like_a_host() -> None:
                 assert doc["hosts"] != "clab", f"{path.name} targets the ambiguous group clab"
     assert yaml.safe_load((PLAYS / "clab-host.yml").read_text())[0]["hosts"] == "clab-host"
     assert yaml.safe_load((PLAYS / "clab-dev.yml").read_text())[1]["hosts"] == "clab-host"
-
-
-def test_the_dev_vms_stay_active_because_the_inventory_only_returns_active_vms() -> None:
-    """Review finding M6 asked for `staged`: the NetBox inventory filters on status=active, so a staged itential-dev or
-    clab would vanish from the itential-host and clab-host groups and every dev play would run against no host.
-    The owner chose to keep them active and exclude them from monitoring by NetBox role instead (ADR 0063)."""
-    inventory = yaml.safe_load((ROOT / "ansible" / "inventory" / "netbox.yml").read_text())
-    assert {"status": "active"} in inventory["vm_query_filters"], "if this filter goes, M6 can revisit status"
-    play = yaml.safe_load((PLAYS / "netbox-vms.yml").read_text())[0]
-    register = next(t for t in play["tasks"] if t["name"] == "Virtual machines")
-    assert register["netbox.netbox.netbox_virtual_machine"]["data"]["status"] == "active"
 
 
 OBS_SYSLOG = yaml.safe_load((ROOT / "observability" / "observability.yaml").read_text())["syslog"]
@@ -573,15 +568,12 @@ def test_make_dev_targets_run_every_platform_play_with_the_overlay_and_the_read_
 
 
 def test_make_dev_targets_never_run_the_production_verify_suite() -> None:
-    """verify/run.sh targets production and its S4.4 writes NetBox and EVE-NG devices; the dev tier verifies with
-    verify-dev, which make verify never calls, so a torn-down dev stack cannot turn the lab's verify red."""
-    for target in ("phase-itential", "phase-flowai", "clab-dev", "verify-dev", "netbox-token-dev"):
+    """verify/run.sh targets production and its S4.4 writes NetBox and EVE-NG devices; the dev tier verified with
+    verify-dev (deleted with the dev stack, ADR 0088), never with make verify."""
+    for target in ("phase-itential", "phase-flowai", "clab-dev", "netbox-token-dev"):
         for ln in _make_recipe(target):
             assert "verify/run.sh" not in ln, f"{target} runs the production verify suite"
     assert _make_recipe("verify") == ["\tverify/run.sh"], "make verify is run.sh's selection, nothing else"
-    assert _make_recipe("verify-dev") == ["\tverify/test-12a-clab-dev.sh", "\tverify/test-05b-dev-copilot.sh",
-                                          "\tverify/test-09a-vault-dev.sh",  # ADR 0065 (test-13a runs on prod, ADR 0070)
-                                          "\tverify/test-16-netclaw-dev.sh"]  # ADR 0082: NetClaw's contract on dev
 
 
 def _run_sh_selection(tmp_path: Path, names: list[str]) -> list[str]:
@@ -596,15 +588,16 @@ def _run_sh_selection(tmp_path: Path, names: list[str]) -> list[str]:
 
 
 def test_run_sh_never_selects_the_dev_tier(tmp_path: Path) -> None:
-    """ADR 0063: make verify must not go red because the sandbox is torn down, so run.sh skips the dev scripts."""
+    """ADR 0063: make verify must not go red because the sandbox is torn down, so run.sh skips the dev scripts. ADR 0088
+    deleted the dev tier's scripts; the rule stays, so stand-ins prove it still excludes them and nothing else."""
     real = sorted(p.name for p in (ROOT / "verify").glob("test-*.sh"))
+    dev_tier = ["test-05b-dev-copilot.sh", "test-12a-clab-dev.sh"]  # the shapes the dev tier used
     extra = ["test-99-device.sh", "test-98x-devices-dev.sh", "test-97-dev-probe.sh"]
-    selected = _run_sh_selection(tmp_path, real + extra)
-    dev_tier = [ln.strip().removeprefix("verify/") for ln in _make_recipe("verify-dev")]
-    assert dev_tier and not set(dev_tier) & set(selected), f"run.sh selects dev scripts: {set(dev_tier) & set(selected)}"
-    # every other real script is still selected: the rule excludes the dev tier and nothing else
-    assert set(real) - set(dev_tier) <= set(selected)
-    assert set(real) - set(selected) == set(dev_tier), "run.sh's exclusion is exactly make verify-dev's scripts"
+    assert not set(dev_tier) & set(real), "a dev-tier verify is back in verify/ (ADR 0088)"
+    selected = _run_sh_selection(tmp_path, real + dev_tier + extra)
+    assert not set(dev_tier) & set(selected), f"run.sh selects dev scripts: {set(dev_tier) & set(selected)}"
+    # every real script is selected: none of production's verifies is a dev script
+    assert set(real) <= set(selected)
     # `dev` is a whole word after the test number
     assert "test-99-device.sh" in selected
     assert "test-98x-devices-dev.sh" not in selected and "test-97-dev-probe.sh" not in selected
@@ -615,14 +608,6 @@ def test_run_sh_still_fails_loud_with_nothing_to_run(tmp_path: Path) -> None:
     (tmp_path / "test-05b-dev-copilot.sh").write_text("exit 99\n")
     done = subprocess.run(["bash", str(tmp_path / "run.sh"), "--list"], capture_output=True, text=True, timeout=30)
     assert done.returncode == 1 and "no verify/test-*.sh found" in done.stdout
-
-
-def test_phase_itential_brings_the_token_and_the_topology_first() -> None:
-    """make up runs phase-itential, whose dev plays need NETBOX_DEV_RO_TOKEN (load_env_dev) and the clab nodes."""
-    prerequisites = _make_prerequisites("phase-itential")
-    assert prerequisites == ["netbox-token-dev", "clab-dev"], prerequisites
-    assert " ".join(_make_prerequisites("up")) == "$(addprefix phase-,$(PHASES))"
-    assert "itential" in (ROOT / "Makefile").read_text().split("PHASES := ", 1)[1].split("\n", 1)[0].split()
 
 
 def test_clab_nodes_give_gateway5_time_for_a_slow_banner_and_login() -> None:

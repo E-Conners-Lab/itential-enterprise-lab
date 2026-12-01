@@ -25,7 +25,7 @@ variable "dns_servers" {
 }
 
 # Sizing is docs/resource-budget.md section 2 and clab/versions.yaml vm (tests/test_clab.py holds them
-# together); verify/test-12a-clab-dev.sh S10.6 measures the result on the VM.
+# together); verify/test-12a-clab-dev.sh S10.6 measured the result on the VM until ADR 0088 deleted it.
 variable "vm" {
   type = object({ name = string, vm_id = number, ip = string, cores = number, memory_mb = number, disk_gb = number })
   default = {

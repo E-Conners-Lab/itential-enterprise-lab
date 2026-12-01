@@ -318,12 +318,3 @@ def test_the_archive_check_refuses_a_config_change_log() -> None:
     assert not fails("archive\n path bootflash:rb-\n maximum 5\n")
     assert fails("archive\n log config\n  logging enable\n  hidekeys\n path bootflash:rb-\n maximum 5\n")
     assert fails("archive\n maximum 5\n")
-
-
-def test_the_verify_counts_devices_and_the_twins_containers_apart() -> None:
-    # S10.7 compares containerlab's devices with the oracle's nodes, and wants both twin containers running (2026-10-01:
-    # it failed when the twin's containers were counted as nodes)
-    verify = (ROOT / "verify" / "test-12a-clab-dev.sh").read_text()
-    assert 'twin = {o["aws_twin"]["nat"]["name"], o["aws_twin"]["twin"]["name"]}' in verify
-    assert "have = {k: v for k, v in have.items() if k not in twin}" in verify
-    assert 'twins != {name: "running" for name in twin}' in verify

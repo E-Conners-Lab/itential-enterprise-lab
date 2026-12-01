@@ -12,8 +12,10 @@ resource "proxmox_virtual_environment_vm" "itential" {
   name        = var.vm.name
   description = "Itential dev stack for Copilot prototyping: Platform, Gateway 5 and MCP as containers (PID S4, ADR 0035, ADR 0063)"
   tags        = ["phase-5", "itential-dev"]
-  on_boot     = true
-  started     = true
+  # Retired (ADR 0088, 2026-11-30): the owner stopped the VM and set onboot=0; it is not deleted. Declared the same
+  # way here, so a plan shows no drift and an apply cannot start it again.
+  on_boot = false
+  started = false
 
   clone {
     vm_id = var.template_vm_id

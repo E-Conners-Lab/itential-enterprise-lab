@@ -1,12 +1,18 @@
+# RETIRED 2026-11-30 (ADR 0088): the dev stack is retired and VM 230 `clab` is stopped with onboot=0, not deleted.
+# Nothing builds, verifies or routes work to this topology; the file stays as the dormant recipe (and the source of
+# oob-gw's route to the held mgmt prefix) until the owner's disk decision.
+#
 # Single oracle for the Containerlab dev topology (ADR 0063; PID S10.6-S10.12). Read by tofu/clab (held by
 # tests/test_clab.py), ansible/playbooks/clab-host.yml, clab-dev.yml, oob-gw.yml --tags routes,
 # itential-host.yml (route to mgmt), platform.yml and the dev overlay's inventory, images/fetch.sh c8000v|veos|clab-load and
-# verify/test-12a-clab-dev.sh. tests/test_clab.py holds it to docs/image-manifest.md, topology/ipam.yaml and
+# (until ADR 0088 deleted it) verify/test-12a-clab-dev.sh. tests/test_clab.py holds it to docs/image-manifest.md, topology/ipam.yaml and
 # docs/resource-budget.md. Never 'latest'.
 #
 # The clab devices are never registered in NetBox: every production consumer of NetBox devices selects
 # status=active with no site filter (production inventory, observability's 5/7 assert, test-07 S7.1), so a
 # clab router in NetBox would leak into production on the next replay (ADR 0063, finding 3).
+
+retired: "2026-11-30" # ADR 0088; tests/test_dev_stack_retired.py holds the repo to it
 
 vm:
   name: clab

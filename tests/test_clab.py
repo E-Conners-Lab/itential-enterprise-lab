@@ -1,7 +1,11 @@
 """Containerlab dev topology (PID S10.6-S10.12, ADR 0063): clab/versions.yaml is the single oracle the clab
-plays, templates, images/fetch.sh and verify/test-12a-clab-dev.sh read. These tests hold it to the tofu module,
-topology/ipam.yaml, docs/resource-budget.md and docs/image-manifest.md, prove the templates render from it
-without a literal secret, and keep the clab devices out of NetBox and off the EVE-NG lab's names.
+plays, templates and images/fetch.sh read. These tests hold it to the tofu module, topology/ipam.yaml,
+docs/resource-budget.md and docs/image-manifest.md, prove the templates render from it without a literal secret,
+and keep the clab devices out of NetBox and off the EVE-NG lab's names.
+
+Retired with the dev stack (ADR 0088, 2026-11-30): the topology is dormant until the owner's disk decision, and these
+tests hold the dormant recipe until the release PR removes it. Its live verify, verify/test-12a-clab-dev.sh, and the
+tests that read it were deleted; tests/test_dev_stack_retired.py holds the retired state.
 They run in CI with no lab access."""
 
 from __future__ import annotations
@@ -33,7 +37,6 @@ BUDGET = ROOT / "docs" / "resource-budget.md"
 MANIFEST = ROOT / "docs" / "image-manifest.md"
 PLAYBOOKS = ROOT / "ansible" / "playbooks"
 FETCH = ROOT / "images" / "fetch.sh"
-VERIFY = ROOT / "verify" / "test-12a-clab-dev.sh"
 ITENTIAL_VERSIONS = ROOT / "itential" / "versions.yaml"
 MAKEFILE = ROOT / "Makefile"
 
@@ -380,13 +383,9 @@ def test_no_node_keeps_the_vendor_default_admin_password(env: jinja2.Environment
     # nothing the lab runs logs in to a node as admin: the plays and the verify use the automation account. The one
     # exception is S10.7's live probe, which tries the vendor default and passes ONLY when it is refused (PID 1.34): this
     # test renders the template, and the template was right while both routers kept admin/admin (ADR 0065).
-    for path in (PLAYBOOKS / "clab-dev.yml", PLAYBOOKS / "clab-host.yml", VERIFY, ROOT / "verify" / "devcmd.py"):
+    # (verify/test-12a-clab-dev.sh, with S10.7's refusal probe, went with the dev stack: ADR 0088)
+    for path in (PLAYBOOKS / "clab-dev.yml", PLAYBOOKS / "clab-host.yml", ROOT / "verify" / "devcmd.py"):
         text = path.read_text()
-        if path == VERIFY:
-            probes = re.findall(r"username=\"admin\", password=\"admin\"", text)
-            assert len(probes) == 1 and '[ "$adm" = refused ]' in text, "the verify's only admin login is the refusal probe"
-            text = text.replace(probes[0], "")
-            text = re.sub(r"(vendor default |vendor's default |)admin/admin( was not refused| refused| is refused| must be refused)", "", text)
         assert not re.search(r"username[=:]\s*['\"]?admin\b|-u admin\b|admin@clab|\badmin/admin\b", text), path.name
     assert 'user: str = "automation"' in (ROOT / "verify" / "devcmd.py").read_text()
     assert "admin`/`admin` login on every node beside" not in (ROOT / "clab" / "README.md").read_text()
@@ -605,19 +604,9 @@ def test_bgp_convergence_check_reads_eos_json_for_veos() -> None:
 
 def test_no_ceos_is_left_in_the_dev_topology() -> None:
     paths = [p for p in (ROOT / "clab").rglob("*") if p.is_file()]
-    paths += [PLAYBOOKS / "clab-host.yml", PLAYBOOKS / "clab-dev.yml", VERIFY, ROOT / "verify" / "test-05b-dev-copilot.sh"]
+    paths += [PLAYBOOKS / "clab-host.yml", PLAYBOOKS / "clab-dev.yml"]
     for path in paths:
         assert "ceos" not in path.read_text().lower(), f"{path.relative_to(ROOT)} still names cEOS"
-
-
-def test_verify_checks_the_veos_model_and_version() -> None:
-    text = VERIFY.read_text()
-    assert 'veos, c8k = o["images"]["veos"]["version"], o["images"]["c8000v"]["version"]' in text
-    assert 'if model != "vEOS-lab":' in text
-    assert 'if not (v == veos or v.startswith(veos + "-")):' in text
-    assert 'arista_veos) dev "$ip" "show version | json"' in text
-    # the lab side of the parity, read at run time as well
-    assert 'if n.get("platform") == "veos"' in text and 'f"veos-{veos}"' in text
 
 
 def _running_before() -> str:
@@ -643,16 +632,6 @@ def test_running_before_parses_only_json(rc: int, stdout: str, running: int) -> 
     env.filters["flatten"] = lambda rows: [x for row in rows for x in (row if isinstance(row, list) else [row])]  # Ansible's
     rendered = env.from_string(_running_before()).render(inspect_before={"rc": rc, "stdout": stdout})
     assert int(rendered.strip()) == running
-
-
-def test_verify_script_covers_s10_6_to_s10_12() -> None:
-    assert VERIFY.exists(), f"{VERIFY} is missing"
-    assert os.access(VERIFY, os.X_OK), f"{VERIFY} is not executable"
-    text = VERIFY.read_text()
-    for n in range(6, 13):
-        assert re.search(rf'^check "S10\.{n} ', text, re.M), f"S10.{n} not checked"
-    assert "CLAB_AUTOMATION_PASSWORD" in text and "verify/devcmd.py" in text
-    assert "verify/results/" in text
 
 
 def _jinja_search_env() -> jinja2.Environment:
@@ -729,7 +708,7 @@ def test_devcmd_gives_authentication_the_same_limit(tmp_path: Path) -> None:
     what connect() was given."""
     (tmp_path / "paramiko.py").write_text(
         "import json\n"
-        "class AutoAddPolicy: pass\n"
+        "class AutoAddPolicy: pass\n"  # nosec SEC-08: a stand-in paramiko module in tmp_path; nothing connects
         "class _Out:\n"
         "    def read(self): return b''\n"
         "class SSHClient:\n"
@@ -744,43 +723,6 @@ def test_devcmd_gives_authentication_the_same_limit(tmp_path: Path) -> None:
     out = subprocess.run([sys.executable, str(ROOT / "verify" / "devcmd.py"), "192.0.2.1", "show clock"],
                          env=env, capture_output=True, text=True, check=True).stdout
     assert json.loads(out) == {"timeout": 150, "banner_timeout": 150, "auth_timeout": 150}, out
-
-
-def test_only_the_standalone_clab_build_may_defer_the_itential_dev_checks() -> None:
-    """`make clab-dev` runs before `make dev-stack` builds itential-dev, so its verify defers the itential-dev half of
-    S10.7/S10.12; `make verify-dev` runs after the dev stack and must require it. Deferral is opt-in, never default,
-    and does not depend on whether itential-dev answers: on 2026-09-16 the VM answered SSH before its host play had
-    added the clab route, the probe-based gate required the checks, and `make dev-stack` stopped at its prerequisite."""
-    make = MAKEFILE.read_text()
-    clab = re.search(r"^clab-dev:.*?\n((?:\t[^\n]*\n)+)", make, re.M).group(1)
-    verify_dev = re.search(r"^verify-dev:.*?\n((?:\t[^\n]*\n)+)", make, re.M).group(1)
-    assert "\tCLAB_DEV_ONLY=1 verify/test-12a-clab-dev.sh\n" in clab
-    assert "CLAB_DEV_ONLY" not in verify_dev and "\tverify/test-12a-clab-dev.sh\n" in verify_dev
-    script = VERIFY.read_text()
-    assert "CLAB_DEV_ONLY=${CLAB_DEV_ONLY:-0}" in script, "strict unless the caller opts in"
-    assert 'dev_deferred() { [ "$CLAB_DEV_ONLY" = 1 ]; }' in script, "the flag alone decides; no reachability probe"
-    assert "dev_ready" not in script, "a reachable itential-dev is not a finished one (the route comes later)"
-    # both itential-dev halves go through the gate, and nothing else does
-    assert script.count("if dev_deferred; then") == 2
-    c7 = script.split("c7() {", 1)[1].split("\n}\n", 1)[0]
-    c12 = script.split("c12() {", 1)[1].split("\n}\n", 1)[0]
-    assert "dev_deferred" in c7 and "dev_deferred" in c12
-    # with the flag unset, the gate is closed; with it set, it defers even when itential-dev answers (SSH=true)
-    gate = 'SSH=true; DEV_IP=x; CLAB_DEV_ONLY=${CLAB_DEV_ONLY:-0}\n' + "\n".join(
-        l for l in script.splitlines() if l.startswith("dev_deferred()")) + "\ndev_deferred && echo defer || echo require"
-    assert subprocess.run(["bash", "-c", gate], capture_output=True, text=True, env={"PATH": os.environ["PATH"]}).stdout.strip() == "require"
-    assert subprocess.run(["bash", "-c", gate], capture_output=True, text=True, env={"PATH": os.environ["PATH"], "CLAB_DEV_ONLY": "1"}).stdout.strip() == "defer"
-
-
-def test_the_verify_reads_root_only_netplan_files_with_sudo() -> None:
-    """oob-gw.yml and itential-host.yml write their route files 0600; S10.12 read oob-gw's without sudo, grep was
-    refused, and a correctly persisted route was reported missing (2026-09-16)."""
-    for line in VERIFY.read_text().splitlines():
-        if "/etc/netplan/" in line and not line.lstrip().startswith("#"):
-            for m in re.finditer(r"(\S+\s+)?(test -s|grep -q|cat)\s+(?:'[^']*'\s+)?/etc/netplan/", line):
-                assert (m.group(1) or "").strip() == "-n" and "sudo -n" in line[: m.start(2)], f"netplan read without sudo: {line.strip()}"
-    for play in ("oob-gw.yml", "itential-host.yml"):
-        assert 'mode: "0600"' in (PLAYBOOKS / play).read_text(), f"{play}: route files are root-only, which is why the verify needs sudo"
 
 
 def test_the_deploy_waits_for_the_switch_prefixes_on_rtr2() -> None:

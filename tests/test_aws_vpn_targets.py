@@ -22,6 +22,9 @@ V = yaml.safe_load((ROOT / "itential" / "versions.yaml").read_text())
 CLAB = yaml.safe_load((ROOT / "clab" / "versions.yaml").read_text())
 TOPO = yaml.safe_load((ROOT / "topology" / "enterprise.yaml").read_text())
 TARGETS = V["aws_vpn"]["targets"]
+# clab-rtr1 left versions.yaml with the dev stack (ADR 0088); its entry stays the fixture for a target with no AWS
+# deployment of its own, still held to the (dormant) clab oracle
+TWIN = yaml.safe_load((ROOT / "tests" / "fixtures" / "clab-rtr1.yaml").read_text())["aws_vpn_target"]
 DEV_SERVICES = {s["name"]: s for s in V["terraform_run"]["edge_services"]}
 DC1_CFG = (ROOT / "topology" / "generated" / "configs" / "dc1-wan01.cfg").read_text()
 TASKS = ROOT / "ansible" / "playbooks" / "tasks"
@@ -88,10 +91,11 @@ def test_both_targets_pin_the_deployed_vpc() -> None:
 
 
 def test_clab_rtr1_is_the_twins_router_as_the_clab_oracle_has_it() -> None:
-    twin, entry = CLAB["aws_twin"], TARGETS["clab-rtr1"]
+    twin, entry = CLAB["aws_twin"], TWIN
     t, out = entry["target"], entry["outputs"]
     rtr1 = next(n for n in CLAB["nodes"] if n["name"] == "clab-rtr1")
-    # closed with the dev tier's AWS access (ADR 0070, 2026-10-04); kept, and still held to the oracle
+    # closed with the dev tier's AWS access (ADR 0070, 2026-10-04), retired with the dev stack (ADR 0088)
+    assert "clab-rtr1" not in TARGETS
     assert twin["router"] == "clab-rtr1" and entry["window"] == "closed" and entry["monitor"] == "none"
     assert t["tunnel_source"] == twin["front_door"]["ifname"] and t["front_door_ip"] == twin["front_door"]["ip"].split("/")[0]
     assert t["fvrf"] == twin["front_door"]["vrf"] and t["vpc_cidr"] == twin["vpc_cidr"]
@@ -164,7 +168,6 @@ def test_every_bound_alias_exists_and_the_key_reads_from_the_targets_path() -> N
         for s in svc["secrets"]:
             assert s["name"] in aliases, s["name"]
     edge = V["vault"]["edge_gateway_aliases"]
-    psk_path = TARGETS["clab-rtr1"]["psk_path"]
     # each open target's key reads from that target's own psk_path (dc1-wan01's: the deployment's, aws/vpn-psk), and
     # waits for the first Deploy that writes it (after_deploy); the twin's are gone with its window (ADR 0070)
     deployed = TARGETS["dc1-wan01"]["psk_path"]
@@ -176,7 +179,7 @@ def test_every_bound_alias_exists_and_the_key_reads_from_the_targets_path() -> N
     assert deployed in readers["itential-gateway"] and deployed not in readers["itential-platform"]
     # under devices/*: the Gateway reads it, the Platform cannot
     roles = V["vault"]["approles"]
-    assert psk_path.startswith("devices/") and "devices/*" in roles["itential-gateway"]["policy_paths"]
+    assert "devices/*" in roles["itential-gateway"]["policy_paths"]
     assert roles["itential-platform"]["policy_paths"] == ["services/*"]
     # the login password is the device account's, the alias the inventory already uses
     assert aliases["lab-automation-password"] == {"path": "devices/automation", "key": "password"}
@@ -260,7 +263,7 @@ def lab_edge(monkeypatch):
         pytest.skip("needs the cloud-devops-pipeline clone for the render module")
     vc, render = _load("vaultcheck", ROOT / "verify" / "vaultcheck.py"), _load("lab_edge_render_local", CDP_RENDER)
     monkeypatch.setenv("VAULT_TIER", V["aws_vpn"]["tier"])  # S13.2d runs where the AWS VPN runs (ADR 0070)
-    entry = TARGETS["clab-rtr1"]
+    entry = TWIN
     checked = render.check_target(entry["target"])
     sha = render.sha256(render.render(checked, render.check_outputs(checked, entry["outputs"])))
     world = {"caps": {"itential-gateway": ["read"], "itential-platform": ["deny"]}, "data": {"psk": KEY, "version": "a-1"},
@@ -362,7 +365,7 @@ def test_s13_2d_renders_the_fetched_module_away_from_the_tokens(lab_edge, monkey
     monkeypatch.setenv("VAULT_ADMIN_TOKEN", "must-not-reach-the-render")
     leak = "import os; assert 'VAULT_ADMIN_TOKEN' not in os.environ, 'token in the render env'\n"
     monkeypatch.setattr(vc, "_pinned_source", lambda: CDP_RENDER.read_text() + "\n" + leak)
-    entry = TARGETS["clab-rtr1"]
+    entry = TWIN
     assert vc._pinned_sha(entry["target"], entry["outputs"]) == world["sha"]
     monkeypatch.setattr(vc, "_pinned_source", lambda: "raise SystemExit(3)")
     with pytest.raises(RuntimeError):
@@ -374,10 +377,9 @@ def test_s13_2d_runs_only_on_the_aws_vpn_tier_and_is_wired_into_its_verify(lab_e
     other = "dev" if V["aws_vpn"]["tier"] == "prod" else "prod"
     monkeypatch.setenv("VAULT_TIER", other)
     assert vc.c_lab_edge() is False
-    own = ROOT / "verify" / ("test-09a-vault.sh" if V["aws_vpn"]["tier"] == "prod" else "test-09a-vault-dev.sh")
-    gone = ROOT / "verify" / ("test-09a-vault-dev.sh" if V["aws_vpn"]["tier"] == "prod" else "test-09a-vault.sh")
+    own = ROOT / "verify" / "test-09a-vault.sh"  # production's: the dev tier's test-09a-vault-dev.sh went with ADR 0088
+    assert V["aws_vpn"]["tier"] == "prod" and not (ROOT / "verify" / "test-09a-vault-dev.sh").exists()
     assert '"S13.2d ' in own.read_text() and '" vc lab-edge' in own.read_text()
-    assert 'check "S13.2' not in gone.read_text()
 
 
 @pytest.mark.parametrize("name", sorted(TARGETS))
