@@ -12,13 +12,22 @@ reads it back and finishes what a failed run left. If EVE-NG's API refuses to cr
 create it in the web UI, and the next run sets the Vault password on it. The password is never printed, never in argv
 and never in a file.
 
+The role (ADR 0093, amendment 2026-12-01) must be one this EVE-NG's licence offers (eve/design-lab.yaml licence; on
+EVE-NG Professional only admin), and it goes through the roles table, never as a bare string. Before writing to EVE-NG,
+ensure checks that GET /api/list/roles has the value. It never PUTs a user whose role reads back as a value the table
+lacks. After a create or PUT it reads the role back (role_readback): a view that shows anything but account.role gets
+the account deleted (a demoting PUT would use the very encoding that just failed), so no other role stays behind. An
+account that already reads back right is left as it is.
+
 probe: design-lab's V-06 gate, read only. Logged in as the account (and as admin, to compare), it reads who EVE-NG says
 it is, what it sees at the root and in its folder, the host status, and the node lists of the labs it must never
 change (eve/design-lab.yaml protected_topologies). Every request passes an allowlist of read endpoints before it is
 sent: on EVE-NG a node's start, stop and wipe are GETs too, so "GET only" would not be read only. It never tries to
-stop or edit anything; that half of V-06 is an owner step (ADR 0093).
+stop or edit anything. As an admin on EVE-NG Professional the account cannot be scoped, so V-06 (b) is answered
+"allowed" without a stop attempt (ADR 0093 amendment). It also prints the licence and any licence or session field
+/api/status names, and logs the account out again so it does not keep one of the licence's admin sessions.
 
-clip: for that owner step's web-UI login only - the password from Vault onto the clipboard, on stdin (never printed).
+clip: for a web-UI login as the account - the password from Vault onto the clipboard, on stdin (never printed).
 
 EVE-NG credentials (admin) from the environment (.env via make): EVE_HOST, EVE_USERNAME, EVE_PASSWORD. Vault: the
 owner's administrator token (VAULT_TOKEN, else the make vault-login file).
@@ -47,6 +56,10 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = yaml.safe_load((ROOT / "eve" / "design-lab.yaml").read_text())
 ACCOUNT = CONFIG["account"]
+LICENCE = CONFIG["licence"]
+ROLES = CONFIG["roles"]  # least privilege first
+READBACK = tuple(CONFIG["role_readback"])
+UNKNOWN = "unknown"
 VAULT = yaml.safe_load((ROOT / "itential" / "versions.yaml").read_text())["vault"]
 DATA_PATH = f"{VAULT['kv_mount']}/data/{CONFIG['vault']['path']}"
 ADMIN_FILE = Path(os.environ.get("VAULT_ADMIN_FILE", Path.home() / ".config/itential-enterprise-lab/vault-admin-token"))
@@ -57,11 +70,13 @@ ALPHABET = string.ascii_letters + string.digits
 SEGMENT = r"[A-Za-z0-9._-]+"
 READ_ONLY = (
     re.compile(r"^/auth$"),
+    re.compile(r"^/auth/logout$"),  # ends this login's own session; touches no lab
     re.compile(r"^/status$"),
     re.compile(rf"^/folders(?:/{SEGMENT})*/?$"),
     re.compile(rf"^/labs(?:/{SEGMENT})+\.unl$"),
     re.compile(rf"^/labs(?:/{SEGMENT})+\.unl/nodes$"),
     re.compile(r"^/users/[a-z0-9-]+$"),
+    re.compile(r"^/list/roles$"),
 )
 
 
@@ -83,6 +98,10 @@ class EveApi:
             return r.json().get("status") == "success"
         except ValueError:
             return False
+
+    def logout(self) -> None:
+        """End this login's session, so it does not hold one of the licence's admin sessions."""
+        self.call("GET", "/auth/logout")
 
     def call(self, method: str, path: str, body: dict | None = None) -> dict:
         r = self.s.request(method, f"{self.base}{path}", json=body, timeout=60)
@@ -134,6 +153,67 @@ def store_account(password: str, cas: int) -> int:
     return vault_request("POST", DATA_PATH, body)[0]
 
 
+# --- the role (eve/design-lab.yaml: licence, roles, role_readback) ----------------------------------------------------
+def role_name(raw: object) -> str:
+    """The table's name for a role value EVE-NG answered with; UNKNOWN for a value the table lacks, or for none."""
+    if raw is None:
+        return UNKNOWN
+    return next((r["name"] for r in ROLES if str(r["api"]) == str(raw)), UNKNOWN)
+
+
+def role_api(name: str) -> object:
+    """The value EVE-NG's users API takes for a role, exactly as the table has it (a string or a number)."""
+    return next(r["api"] for r in ROLES if r["name"] == name)
+
+
+def role_label(name: str) -> str:
+    return next(r["label"] for r in ROLES if r["name"] == name)
+
+
+def role_listing(eve: EveApi) -> dict[str, str] | None:
+    """GET /api/list/roles as {value: label}; None when EVE-NG does not answer it."""
+    body = eve.call("GET", "/list/roles")
+    data = body.get("data")
+    if body.get("status") != "success" or not isinstance(data, dict):
+        return None
+    return {str(k): str(v) for k, v in data.items()}
+
+
+def listing_has_licence_roles(listing: dict[str, str]) -> bool:
+    """Every role the licence offers is in EVE-NG's list under the table's value. The list may name more roles than the
+    licence grants: on EVE-NG Professional the API took "editor" and stored admin."""
+    return all(str(role_api(name)) in listing for name in LICENCE["roles"])
+
+
+def role_views(admin: EveApi, host: str, password: str) -> dict[str, object]:
+    """The account's role as each view in role_readback answers, raw; None where the view cannot be read.
+
+    session: the account's own GET /api/auth, the role EVE-NG enforces (the login is logged out again, so it does not
+    hold one of the licence's admin sessions). admin_view: admin's GET /api/users/<name>.
+    """
+    views: dict[str, object] = {}
+    for view in READBACK:
+        if view == "session":
+            svc = EveApi(host)
+            body = svc.call("GET", "/auth") if svc.login(ACCOUNT["username"], password) else {}
+            if body:
+                svc.logout()
+        else:
+            body = admin.call("GET", f"/users/{ACCOUNT['username']}")
+        views[view] = (body.get("data") or {}).get("role") if body.get("status") == "success" else None
+    return views
+
+
+def shown(views: dict[str, object]) -> str:
+    return ", ".join(f"{view} {raw!r} ({role_name(raw)})" for view, raw in views.items())
+
+
+def sessions_hint() -> str:
+    return (f"This EVE-NG {LICENCE['edition']} licence allows {LICENCE['admin_sessions']} concurrent admin sessions, "
+            f"and {ACCOUNT['username']} is an admin: log out of the web UI or wait for an eve/build.py run to end, "
+            f"then run again.")
+
+
 # --- ensure -----------------------------------------------------------------------------------------------------------
 def new_password() -> str:
     return "".join(secrets.choice(ALPHABET) for _ in range(ACCOUNT["password_length"]))
@@ -162,64 +242,141 @@ def ensure_folder(admin: EveApi) -> None:
 
 def user_payload(password: str, pod: int) -> dict:
     return {"username": ACCOUNT["username"], "name": ACCOUNT["name"], "email": "", "password": password,
-            "role": ACCOUNT["role"], "expiration": "-1", "pod": pod, "pexpiration": "-1"}
+            "role": role_api(ACCOUNT["role"]), "expiration": "-1", "pod": pod, "pexpiration": "-1"}
 
 
 def manual_create_hint() -> str:
     return (f"EVE-NG's API did not create {ACCOUNT['username']}. Create it once in the web UI as admin (Management -> "
-            f"User management -> Add user): username {ACCOUNT['username']}, role {ACCOUNT['role'].capitalize()}, any "
+            f"User management -> Add user): username {ACCOUNT['username']}, role {role_label(ACCOUNT['role'])}, any "
             f"temporary password, no expiry; then run make eve-design-lab-account again, which sets the Vault password "
-            f"on it and proves the login.")
+            f"on it and proves the login and the role.")
+
+
+def encoding_confirmed(admin: EveApi) -> bool:
+    """Before a write to EVE-NG: its own list of roles has the value the account's role is sent as."""
+    listing = role_listing(admin)
+    if listing is None:
+        print("EVE-NG did not answer GET /api/list/roles: the read-back alone proves the role")
+        return True
+    if listing_has_licence_roles(listing):
+        return True
+    wanted = {str(role_api(name)): role_label(name) for name in LICENCE["roles"]}
+    print(f"EVE-NG lists its roles as {listing}, without {wanted} from eve/design-lab.yaml - nothing written to "
+          f"EVE-NG. Correct the roles table from that list and the web UI's User management form (ADR 0093).")
+    return False
+
+
+def vault_password(rotate: bool) -> str | None:
+    """Vault's password for the account, or a new one written to Vault first (cas), so EVE-NG never holds one Vault
+    does not. None (after saying why) when Vault cannot be read or written."""
+    status, stored, version = stored_account()
+    if status not in (200, 404):
+        print(f"Vault answered {status} for {DATA_PATH} (make vault-login?) - nothing done")
+        return None
+    if stored is not None and not rotate:
+        return stored["password"]
+    password = new_password()
+    written = store_account(password, cas=version)
+    if written != 200:
+        print(f"Vault answered {written} to the write of {DATA_PATH} (cas {version}) - nothing done in EVE-NG")
+        return None
+    print(f"the password is in Vault at {DATA_PATH} ({'rotated' if stored else 'new'})")
+    return password
+
+
+def current_user(admin: EveApi) -> dict | None:
+    user = admin.call("GET", f"/users/{ACCOUNT['username']}")
+    return user.get("data") if user.get("status") == "success" else None
+
+
+def unmapped_refusal(views: dict[str, object]) -> str | None:
+    """Why ensure will not PUT: a role read back as a value the table lacks (the user's actual role is unknown)."""
+    unmapped = [view for view, raw in views.items() if raw is not None and role_name(raw) == UNKNOWN]
+    if not unmapped:
+        return None
+    return (f"{ACCOUNT['username']}'s role reads back as {shown(views)}: {' and '.join(unmapped)} not in the roles "
+            f"table in eve/design-lab.yaml, so nothing is changed. Check the role in EVE-NG's web UI (Management -> "
+            f"User management) and correct the table (ADR 0093).")
 
 
 def ensure(host: str, admin_user: str, admin_password: str, rotate: bool) -> int:
+    if ACCOUNT["role"] not in LICENCE["roles"]:
+        print(f"account.role {ACCOUNT['role']} is not a role this EVE-NG {LICENCE['edition']} licence offers "
+              f"({LICENCE['roles']}) - nothing done (eve/design-lab.yaml, ADR 0093)")
+        return 1
     admin = EveApi(host)
     if not admin.login(admin_user, admin_password):
         print("EVE-NG refused the admin login (EVE_USERNAME / EVE_PASSWORD in .env) - nothing done")
         return 1
-    status, stored, version = stored_account()
-    if status not in (200, 404):
-        print(f"Vault answered {status} for {DATA_PATH} (make vault-login?) - nothing done")
+    password = vault_password(rotate)
+    if password is None:
         return 1
-    if stored is None or rotate:
-        password = new_password()
-        written = store_account(password, cas=version)
-        if written != 200:
-            print(f"Vault answered {written} to the write of {DATA_PATH} (cas {version}) - nothing done in EVE-NG")
+    obj = current_user(admin)
+    if obj is not None:
+        views = role_views(admin, host, password)
+        refusal = unmapped_refusal(views)
+        if refusal:
+            print(refusal)
             return 1
-        print(f"the password is in Vault at {DATA_PATH} ({'rotated' if stored else 'new'})")
-    else:
-        password = stored["password"]
-
+        if not rotate and all(role_name(raw) == ACCOUNT["role"] for raw in views.values()):
+            ensure_folder(admin)
+            return settle(admin, host, password, write_ok=True, created=False)
+    if not encoding_confirmed(admin):
+        return 1
     ensure_folder(admin)
-    user = admin.call("GET", f"/users/{ACCOUNT['username']}")
-    obj = user.get("data") if user.get("status") == "success" else None
-    if not obj:
-        users = admin.call("GET", "/users/").get("data") or {}
-        made = admin.call("POST", "/users", user_payload(password, free_pod(users)))
-        if made.get("status") != "success":
-            print(f"{made.get('code')} {made.get('message')}")
-            print(manual_create_hint())
-            return 1
-        print(f"created EVE-NG user {ACCOUNT['username']} (role {ACCOUNT['role']})")
-    elif rotate or obj.get("role") != ACCOUNT["role"] or not EveApi(host).login(ACCOUNT["username"], password):
-        # EVE-NG Pro edits a user with the full object (as eve-password.yml does)
-        put = admin.call("PUT", f"/users/{ACCOUNT['username']}", {**obj, "password": password, "role": ACCOUNT["role"]})
-        if put.get("status") != "success":
-            print(f"EVE-NG refused the update of {ACCOUNT['username']}: {put.get('code')} {put.get('message')}")
-            return 1
-        print(f"set {ACCOUNT['username']}'s password from Vault and its role {ACCOUNT['role']}")
+    answer = write_user(admin, obj, password)
+    return settle(admin, host, password, write_ok=answer.get("status") == "success", created=obj is None)
 
-    check = admin.call("GET", f"/users/{ACCOUNT['username']}").get("data") or {}
-    if check.get("role") != ACCOUNT["role"]:
-        print(f"{ACCOUNT['username']} has role {check.get('role')!r}, not {ACCOUNT['role']!r}")
+
+def write_user(admin: EveApi, obj: dict | None, password: str) -> dict:
+    """Create the user, or PUT the full object back (EVE-NG Pro edits a user that way, as eve-password.yml does)."""
+    name, value = ACCOUNT["username"], role_api(ACCOUNT["role"])
+    if obj is None:
+        pod = free_pod(admin.call("GET", "/users/").get("data") or {})
+        answer = admin.call("POST", "/users", user_payload(password, pod))
+        print(f"asked EVE-NG to create {name} with role value {value!r}")
+    else:
+        answer = admin.call("PUT", f"/users/{name}", {**obj, "password": password, "role": value})
+        print(f"asked EVE-NG to set {name}'s password from Vault and role value {value!r}")
+    if answer.get("status") != "success":
+        print(f"EVE-NG answered {answer.get('code')} {answer.get('message')} to that request")
+    return answer
+
+
+def settle(admin: EveApi, host: str, password: str, write_ok: bool, created: bool) -> int:
+    """Read the role back and fail safe: a role other than account.role never stays behind."""
+    name, role = ACCOUNT["username"], ACCOUNT["role"]
+    if current_user(admin) is None:
+        print(manual_create_hint() if created else f"{name} is gone from EVE-NG: run make eve-design-lab-account again")
         return 1
-    if not EveApi(host).login(ACCOUNT["username"], password):
-        print(f"{ACCOUNT['username']} cannot log in with the Vault password")
+    views = role_views(admin, host, password)
+    if any(raw is not None and role_name(raw) != role for raw in views.values()):
+        return remove_account(admin, host, password, views)
+    if any(raw is None for raw in views.values()):
+        print(f"{name}'s role is not proven: {shown(views)}. A view that cannot be read is usually a refused login. "
+              f"{sessions_hint()}")
         return 1
-    print(f"proven: {ACCOUNT['username']} logs in with the password in Vault and has role {ACCOUNT['role']}")
-    print("next: make eve-design-lab-probe (read only), then the owner's V-06 check in ADR 0093")
+    if not write_ok:
+        return 1
+    print(f"proven: {name} logs in with the password in Vault and reads back as {role} ({shown(views)})")
+    print("next: make eve-design-lab-probe (read only); its lines go into design-lab's reports/p0-gate.md")
     return 0
+
+
+def remove_account(admin: EveApi, host: str, password: str, views: dict[str, object]) -> int:
+    """The fail-safe. A PUT to demote would use the very role encoding that just failed, so the account is deleted
+    instead; it holds no labs, and its password stays in Vault for the next run."""
+    name = ACCOUNT["username"]
+    print(f"{name}'s role reads back as {shown(views)}, not {ACCOUNT['role']}. Deleting it rather than leaving it.")
+    answer = admin.call("DELETE", f"/users/{name}")
+    if current_user(admin) is None:
+        print(f"deleted {name}; its password stays in Vault. Correct the roles table (or role_readback) in "
+              f"eve/design-lab.yaml from the read-back above and the web UI, then run make eve-design-lab-account again "
+              f"(ADR 0093).")
+        return 1
+    print(f"EVE-NG did not delete {name} ({answer.get('code')} {answer.get('message')}): delete it now in the web UI "
+          f"as admin (Management -> User management). Its role is not the one eve/design-lab.yaml sets.")
+    return 1
 
 
 # --- probe ------------------------------------------------------------------------------------------------------------
@@ -243,8 +400,20 @@ def probe_report(svc: EveApi, admin: EveApi) -> list[str]:
     root_labs = sorted(lab.get("file") or lab.get("name") or "" for lab in root.get("labs", []))
     folder = svc.call("GET", f"/folders{ACCOUNT['folder']}")
     status = svc.call("GET", "/status")
+    own = who.get("role")
+    admin_view = (admin.call("GET", f"/users/{ACCOUNT['username']}").get("data") or {}).get("role")
+    listing = role_listing(admin)
+    encoding = "no answer" if listing is None else \
+        f"{listing}; {'has' if listing_has_licence_roles(listing) else 'lacks'} the value eve/design-lab.yaml sends"
+    fields = {k: v for k, v in (status.get("data") or {}).items() if re.search(r"lic|session|seat", str(k), re.I)}
     lines = [
         f"- account: {who.get('username')!r}, role {who.get('role')!r}, folder {who.get('folder')!r}",
+        f"- role: the account's own session (GET /api/auth) says {own!r} ({role_name(own)}); admin's view "
+        f"(GET /api/users/{ACCOUNT['username']}) says {admin_view!r} ({role_name(admin_view)})",
+        f"- role encoding (GET /api/list/roles): {encoding}",
+        f"- licence (eve/design-lab.yaml): EVE-NG {LICENCE['edition']}, roles {LICENCE['roles']}, "
+        f"{LICENCE['admin_sessions']} concurrent admin sessions; /api/status licence or session fields: "
+        f"{fields or 'none'}",
         f"- root as the account sees it: labs {root_labs}, folders "
         f"{sorted(f.get('name') for f in root.get('folders', []))}",
         f"- its folder {ACCOUNT['folder']}: {'readable' if folder.get('status') == 'success' else 'not readable'}",
@@ -262,7 +431,12 @@ def probe_report(svc: EveApi, admin: EveApi) -> list[str]:
         lines.append(f"- {lab}: lab {'readable' if meta.get('status') == 'success' else 'not readable'}; node list "
                      f"{'readable' if readable else 'not readable'} ({nodes} nodes); running nodes started by admin: "
                      f"{seen}")
-    lines.append("- (b) stop or edit: not attempted by this probe; the owner's check is in ADR 0093")
+    if ACCOUNT["role"] == "admin":
+        lines.append(f"- (b) stop or edit: allowed. The account is an admin, the only role this EVE-NG "
+                     f"{LICENCE['edition']} licence offers, so EVE-NG cannot scope it (ADR 0093); design-lab's path "
+                     f"guard and its waiver W-5 carry the scoping. Not attempted by this probe.")
+    else:
+        lines.append("- (b) stop or edit: not attempted by this probe; the owner's check is in ADR 0093")
     return lines
 
 
@@ -273,14 +447,18 @@ def probe(host: str, admin_user: str, admin_password: str) -> int:
         return 1
     svc, admin = ReadOnlyEve(host), ReadOnlyEve(host)
     if not svc.login(ACCOUNT["username"], stored["password"]):
-        print(f"{ACCOUNT['username']} cannot log in with the Vault password: make eve-design-lab-account")
+        print(f"{ACCOUNT['username']} cannot log in with the Vault password: make eve-design-lab-account. "
+              f"{sessions_hint()}")
         return 1
-    if not admin.login(admin_user, admin_password):
-        print("EVE-NG refused the admin login (EVE_USERNAME / EVE_PASSWORD in .env)")
-        return 1
-    print(f"V-06 probe as {ACCOUNT['username']} (read only, ADR 0093):")
-    print("\n".join(probe_report(svc, admin)))
-    return 0
+    try:
+        if not admin.login(admin_user, admin_password):
+            print("EVE-NG refused the admin login (EVE_USERNAME / EVE_PASSWORD in .env)")
+            return 1
+        print(f"V-06 probe as {ACCOUNT['username']} (read only, ADR 0093):")
+        print("\n".join(probe_report(svc, admin)))
+        return 0
+    finally:
+        svc.logout()
 
 
 def clip() -> int:

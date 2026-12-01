@@ -1,6 +1,7 @@
 # 0093 — design-lab has its own EVE-NG account, and what it can touch is measured
 
-- **Status:** proposed (applied when the owner runs the steps below; V-06 (b) is an owner check)
+- **Status:** proposed (applied when the owner runs the steps below; V-06 (b) is an owner check); amended
+  2026-12-01 (the role is `admin`, the only one EVE-NG Professional offers, below)
 - **Date:** 2026-12-01
 - **Related:** ADR 0084 (the skills lab, the second lab on EVE-NG), ADR 0091 (design-lab's management range), ADR 0092
   (design-lab's Vault subtree, where this account's password lives)
@@ -26,7 +27,8 @@ EVE-NG (Pro 6.5.0-27).
 
 ## Decision
 
-1. **The account `svc-design-lab`, role `editor`** (`eve/design-lab.yaml`). `editor` is the least role that can create,
+1. **The account `svc-design-lab`, role `editor`** (`eve/design-lab.yaml`). *Amended 2026-12-01: `admin`, because
+   this EVE-NG's licence offers no other role (below).* `editor` is the least role that can create,
    start, stop and delete labs; `user` cannot create one. It works in the folder `/design-lab`, which the script
    creates.
 2. **Its password exists only in production's Vault**, at `lab/data/design-lab/_platform/eve` (`{username, password}`,
@@ -85,7 +87,7 @@ make eve-design-lab-probe
 ```
 
 Run `make vault-login` in your own terminal. Expected: "proven: svc-design-lab logs in with the password in Vault and
-has role editor", then the probe's lines. Paste the probe's lines into design-lab's `reports/p0-gate.md` (V-06 (a) and
+reads back as admin", then the probe's lines. Paste the probe's lines into design-lab's `reports/p0-gate.md` (V-06 (a) and
 the read half of (b)). Nothing here starts, stops or edits a lab.
 
 **The owner's V-06 (b) check (only with your go, scratch lab only, never `/enterprise.unl`):**
@@ -101,3 +103,50 @@ the read half of (b)). Nothing here starts, stops or edits a lab.
      run a second copy of the node on the shared management network.
 4. Record the answers in design-lab's `reports/p0-gate.md`. If anything is editable, design-lab's W-5 waiver and deny
    rules apply before its first live deploy. Restart the scratch lab with its own tooling if you want it back.
+
+## Amendment 2026-12-01 — the account is an admin, the only role EVE-NG Professional offers
+
+**What happened.** The owner's first `make eve-design-lab-account` sent `"role": "editor"` in `POST /api/users`. The
+read-back answered `svc-design-lab has role 'admin', not 'editor'`, and the run stopped with the account in place.
+
+**Why.** The owner's web UI offers only the Administrator role. EVE-NG Professional is admin-only, and its base licence
+allows 2 concurrent admin sessions; further sessions are licensed per session and per role. Editor, User and the
+per-folder lock come with the Learning Centre edition or with purchased role licences (eve-ng.net's edition comparison,
+its licensing model page, and the EVE-NG forum). The API accepted `"editor"` and stored admin, because Editor does not
+exist on this licence. EVE-NG's API how-to still lists all three roles under `GET /api/list/roles`, so that list does
+not show what the licence grants.
+
+**Decision** (the owner, 2026-12-01: "Keep it as admin").
+
+1. **`svc-design-lab` is an admin.** `eve/design-lab.yaml` records the licence (`edition: professional`, `roles:
+   [admin]`, `admin_sessions: 2`), and `account.role` must be one of its roles; otherwise `ensure` stops before it
+   sends anything. A separate account is still worth having: EVE-NG's logs and the lab owner column name it, its
+   password rotates apart from `admin`'s, and it can be deleted without touching the owner's login. With a role licence
+   later, `editor` (and the folder lock of decision 5) becomes possible: add the role to `licence.roles` and set
+   `account.role`.
+2. **EVE-NG cannot scope the account.** For design-lab's V-06, (b) is answered "allowed" without the manual stop check:
+   an admin can stop and edit every lab, `/enterprise.unl` included, and attempting it on a lab someone depends on would
+   prove nothing new. The probe says so. The scoping rests on design-lab's own path guard (it refuses any mutating call
+   outside `/design-lab/`) and its dated waiver W-5 with the Claude Code deny rules for direct EVE-NG calls (its spec
+   05). The decisions 4 and 5 above return only with a role licence.
+3. **The role goes through a table, never as a bare string.** `roles` in `eve/design-lab.yaml` maps each role to the
+   value the API takes and the label the UI shows, and is the one place to correct that encoding. Before it writes to
+   EVE-NG, `ensure` checks that `GET /api/list/roles` has the value. It never PUTs a user whose role reads back as a
+   value the table lacks.
+4. **The read-back fail-safe stays.** After a create or PUT, the role is read back from the account's own `GET
+   /api/auth` (the role EVE-NG enforces) and admin's `GET /api/users/<name>`. A view that shows anything but
+   `account.role` gets the account deleted, and the run checks that it is gone. Demoting would need a PUT with the
+   encoding that just failed. The password stays in Vault for the next run. If EVE-NG refuses the delete, the run says
+   to delete the account in the web UI now. A view that cannot be read, usually a refused login, leaves the run
+   unproven without deleting anything.
+5. **2 concurrent admin sessions.** `svc-design-lab` takes an admin session whenever it is logged in. With the owner's
+   web UI and an `eve/build.py` run, that is a third, which this licence may refuse. The script logs the account out
+   after each read-back and after the probe. A refused login prints the limit. The probe prints any licence or session
+   field `/api/status` names (none is documented). design-lab should log out after each lifecycle call, and not deploy
+   while the owner works in the web UI or `eve/build.py` runs.
+
+**For the account the 2026-12-01 run left:** it is an admin with its password in Vault, which is what this amendment
+sets. The next `make eve-design-lab-account` reads `admin` back in both views and changes nothing; then `make
+eve-design-lab-probe` gives design-lab its V-06 lines. `tests/test_design_lab_eve_account.py` runs that exact case
+without a write, along with the fail-safe cases (another role read back after a create or PUT, a refused delete, a
+value the table lacks, a refused login, an editor under a role licence).
