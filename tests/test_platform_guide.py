@@ -128,7 +128,7 @@ def test_the_twin_is_the_same_agent_on_the_local_model() -> None:
     assert AGENT["profile"] == "anthropic" and TWIN["profile"] == "ollama-mac"
     assert AGENT["project"] == TWIN["project"] == "lab-netops"
     assert TWIN["instructions"].splitlines()[0].strip() != "/no_think"  # ADR 0079: the profile switches thinking off
-    assert "at most eight sentences" in TWIN["instructions"]
+    assert 'at most eight "- " lines' in TWIN["instructions"]  # the layout paragraph, a shorter answer
 
 
 def test_the_verify_runs_both_and_the_eval_set_exists() -> None:

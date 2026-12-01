@@ -365,6 +365,15 @@ def test_nothing_on_a_long_running_day_still_gets_the_tear_down_card() -> None:
     assert "must stay up" not in json.dumps(p)  # off-menu words never reach the card
 
 
+def test_the_answer_may_follow_the_readable_layout() -> None:
+    """The layout every agent answers in (tests/test_agent_answer_layout.py): the JSON line still comes last."""
+    text = ("Tear it down: it has no end time and keeps billing.\n\n- Last applied over a day ago.\n"
+            "Next step: approve or reject the card.\n" + json.dumps({"proposal": "tear-down", "why": "Remove it."}))
+    assert propose(DRIFT_DAY, answer(text)) == propose(DRIFT_DAY, answer(json.dumps(
+        {"proposal": "tear-down", "why": "Remove it."})))
+    assert propose(DRIFT_DAY, answer(text))["proposal"] == "tear-down"
+
+
 def test_the_answer_may_sit_in_a_fence_after_a_word() -> None:
     p = propose(
         DRIFT_DAY,
