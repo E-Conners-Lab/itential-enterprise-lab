@@ -9,7 +9,7 @@ SHELL := /bin/bash
 # itential and flowai left the list with the dev stack they built since ADR 0063 (ADR 0089); production is platform-ha2.
 PHASES := oob-network platform network-topology observability platform-ha2 config-secrets-code identity ddi containerlab firewall-track
 
-.PHONY: help bootstrap lint test up verify eve-design-lab-account eve-design-lab-probe mcp-access mcp-enrol mcp-wrap mcp-revoke mcp-check vault-mcp-tokens vault-mcp-setup platform-ha2-tools vault-dev vault vault-status vault-init vault-unseal vault-config vault-snapshot vault-revoke-root vault-admin-user vault-login vault-logout vault-cutover aws-key deploy-key edge-account edge-account-line knowledge-token knowledge-pull-token knowledge-mcp-secret netops-knowledge discover netbox-enrich tokens agents-push observability-refresh plan-oob plan-platform plan-platform-ha2 \
+.PHONY: help bootstrap lint test up verify mcp-access mcp-enrol mcp-wrap mcp-revoke mcp-check vault-mcp-tokens vault-mcp-setup platform-ha2-tools vault-dev vault vault-status vault-init vault-unseal vault-config vault-snapshot vault-revoke-root vault-admin-user vault-login vault-logout vault-cutover aws-key deploy-key edge-account edge-account-line knowledge-token knowledge-pull-token knowledge-mcp-secret netops-knowledge discover netbox-enrich tokens agents-push observability-refresh plan-oob plan-platform plan-platform-ha2 \
 	netbox-token-dev clab-dev dev-stack dev-retired phase-itential phase-flowai prod-snapshot copilot-prod $(addprefix phase-,$(PHASES))
 
 help: ## Show targets
@@ -142,6 +142,7 @@ skills-lab-down: ## Skills eval scratch lab: delete it from EVE-NG (the enterpri
 # ADR 0093: the separate design-lab project's EVE-NG account (eve/design-lab.yaml). Its password lives only in
 # production's Vault (make vault-login first); ensure is idempotent and ROTATE=1 replaces the password. The probe is
 # read only (an allowlist of read endpoints, checked before anything is sent) and prints design-lab's V-06 evidence.
+.PHONY: eve-design-lab-account eve-design-lab-probe
 eve-design-lab-account: ## design-lab's EVE-NG account svc-design-lab and its folder; password made in memory, only in Vault (ROTATE=1 replaces it)
 	$(load_env) .venv/bin/python scripts/eve-design-lab-account.py ensure $(if $(ROTATE),--rotate,)
 
