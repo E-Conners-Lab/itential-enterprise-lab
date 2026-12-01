@@ -1,0 +1,21 @@
+# ADR 0093: the EVE-NG account of the separate design-lab project (ADR 0091). scripts/eve-design-lab-account.py
+# creates it with the admin login from .env, keeps its password only in Vault (ADR 0092's layout) and measures, read
+# only, what it can see of the labs it must never change (design-lab's V-06 gate). tests/test_design_lab_eve_account.py
+# holds these values.
+schemaVersion: 1
+account:
+  username: svc-design-lab
+  name: design-lab service account (ADR 0093)
+  # EVE-NG Pro has three roles: admin, editor, user. `user` cannot create or edit labs, so `editor` is the least role
+  # that can create, start, stop and delete design-lab's labs. What an editor can do to labs outside its folder is
+  # what the probe and the owner's V-06 check measure.
+  role: editor
+  # design-lab's labs live here (its spec 05: /design-lab/dsn-<id>.unl); the account script creates the folder
+  folder: /design-lab
+  password_length: 32
+  # EVE-NG gives each user a POD number (console ports derive from it); the script takes the lowest free one here
+  pod_range: [1, 127]
+vault:
+  path: design-lab/_platform/eve # under vault.kv_mount: {username, password}; design-lab reads it (ADR 0092)
+# the labs design-lab must never change: their paths come from the topologies that own them
+protected_topologies: [topology/enterprise.yaml, topology/skills-lab.yaml]
