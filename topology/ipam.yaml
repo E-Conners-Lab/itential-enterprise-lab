@@ -42,6 +42,9 @@ prefixes:
   - {prefix: 10.101.0.0/16, status: reserved, role: dc-inband, description: "DC1 in-band, detailed in phase 4"}
   - {prefix: 10.102.0.0/16, status: reserved, role: branch-inband, description: "Branch in-band, one /20 per branch, phase 4"}
   - {prefix: 10.103.0.0/16, status: reserved, role: wan-transit, description: "WAN / transit / loopbacks, phase 4"}
+  # ADR 0091: management for design-lab's disposable EVE-NG labs (a separate project), on pnet1 beside the OOB /24.
+  # This repo owns the prefix and its gateway (design_lab below); the addresses inside are design-lab's, never rows here.
+  - {prefix: 10.100.4.0/24, status: active, role: design-lab-mgmt, description: "design-lab mgmt, pnet1, gw oob-gw .1 (ADR 0091)"}
   # 10.100.2.0/24 (clab-management) and 10.100.3.0/24 (clab-inband) were the Containerlab dev topology's (ADR 0063)
   # until VM 230 was deleted with the dev stack (ADR 0089, 2026-12-01): released, see released_prefixes below.
 
@@ -51,6 +54,17 @@ prefixes:
 released_prefixes:
   - {prefix: 10.100.2.0/24, was: clab-management, released: "2026-12-01", adr: "0089"}
   - {prefix: 10.100.3.0/24, was: clab-inband, released: "2026-12-01", adr: "0089"}
+
+# ADR 0091: the design-lab management range. Its gateway is a second address on oob-gw's OOB leg (vmbr1), made live with
+# `ip addr add` and persisted in netplan, never `netplan apply` (docs/ip-plan.md 3.3). oob-gw's forward chain lets the
+# home LAN and this range reach each other and drops anything from it to the rest of the lab supernet, production's OOB
+# hosts included; oob-gw itself answers on its own addresses (input chain), so it stays reachable. `oob_allow` names the
+# production OOB hosts (hostnames from `addresses`) this range may still open connections to: empty until design-lab's
+# MVP adds iag-01 (its LR-5), in its own PR. Slots, node addresses and MACs inside the prefix are design-lab's business.
+design_lab:
+  prefix: 10.100.4.0/24
+  gateway: 10.100.4.1
+  oob_allow: [] # MVP (design-lab LR-5): [iag-01]
 
 ranges:
   - {start: 10.100.0.32, end: 10.100.0.63, role: metallb-pool, status: reserved, description: "MetalLB L2 pool (phase 3)"}

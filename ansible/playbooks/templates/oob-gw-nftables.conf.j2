@@ -16,6 +16,14 @@ table inet filter {
   chain forward {
     type filter hook forward priority 0; policy drop;
     ct state established,related accept
+    # ADR 0091: design-lab's range (topology/ipam.yaml design_lab) reaches the home LAN and the internet by the two
+    # rules after this block, and nothing else in the lab: production's OOB hosts are dropped, oob-gw itself answers
+    # on the input chain. Only the hosts in design_lab.oob_allow are admitted (empty until design-lab's MVP: iag-01).
+    # A routing-layer control: it binds nodes that use their gateway, not a node that sits on pnet1 with another address.
+{% for host in design_lab.oob_allow %}
+    iifname "{{ oob_iface }}" ip saddr {{ design_lab.prefix }} ip daddr {{ (addresses | selectattr('hostname', 'equalto', host) | first).address }} accept comment "design-lab -> {{ host }}"
+{% endfor %}
+    iifname "{{ oob_iface }}" ip saddr {{ design_lab.prefix }} ip daddr {{ lab_supernet }} drop comment "design-lab -> the rest of the lab, production OOB hosts included"
     iifname "{{ oob_iface }}" oifname "{{ lan_iface }}" accept comment "lab -> internet"
     iifname "{{ oob_iface }}" oifname "{{ oob_iface }}" accept comment "lab -> lab hairpin (misrouted hosts)"
     iifname "{{ lan_iface }}" oifname "{{ oob_iface }}" ip saddr 192.168.68.0/22 accept comment "workstation -> lab via static route"

@@ -34,6 +34,10 @@ FORBIDDEN = [
 ]
 SUPERNET = ipaddress.ip_network("10.100.0.0/14")
 OOB = ipaddress.ip_network("10.100.0.0/24")
+SECOND_OOB = ipaddress.ip_network("10.100.1.0/24")  # ADR 0003: kept for a second OOB VLAN
+# ADR 0003 holds 10.100.4.0 - 10.100.255.255 for future management networks; design-lab's /24 is the first (ADR 0091)
+FUTURE_MGMT_BLOCK = (ipaddress.ip_address("10.100.4.0"), ipaddress.ip_address("10.100.255.255"))
+DESIGN_LAB = ipaddress.ip_network("10.100.4.0/24")
 
 # Placement -> allowed last-octet blocks, straight from docs/ip-plan.md §3.1.
 BLOCKS = {
@@ -237,3 +241,48 @@ def test_the_ollama_alias_left_tools_01(ipam: dict) -> None:
     assert "ollama" not in tools.get("aliases", []), (
         "tools-01 still claims the ollama alias; ollama.lab.internal must answer only the Mac Mini"
     )
+
+
+# --- ADR 0091: design-lab's management range (oob-gw's side: tests/test_design_lab_range.py) ------------------
+
+
+def test_design_lab_range_is_one_prefix_row_with_its_own_role(ipam: dict) -> None:
+    rows = [r for r in ipam["prefixes"] if r["role"] == "design-lab-mgmt"]
+    assert len(rows) == 1, "exactly one design-lab-mgmt prefix"
+    row = rows[0]
+    assert ipaddress.ip_network(row["prefix"]) == DESIGN_LAB and row["status"] == "active"
+    assert "ADR 0091" in row["description"]
+    assert ipam["design_lab"]["prefix"] == row["prefix"], "design_lab.prefix and the prefix row must name the same /24"
+
+
+def test_design_lab_range_sits_in_the_block_adr_0003_reserves_and_nowhere_it_must_not(ipam: dict) -> None:
+    assert DESIGN_LAB.subnet_of(SUPERNET)
+    assert FUTURE_MGMT_BLOCK[0] <= DESIGN_LAB.network_address and DESIGN_LAB.broadcast_address <= FUTURE_MGMT_BLOCK[1]
+    assert not DESIGN_LAB.overlaps(OOB) and not DESIGN_LAB.overlaps(SECOND_OOB)
+    for released in ipam["released_prefixes"]:
+        assert not DESIGN_LAB.overlaps(ipaddress.ip_network(released["prefix"])), f"reuses released {released['prefix']}"
+    for row in ipam["prefixes"]:
+        net = ipaddress.ip_network(row["prefix"])
+        if row["role"] not in ("design-lab-mgmt", "lab-supernet"):
+            assert not DESIGN_LAB.overlaps(net), f"overlaps {row['prefix']} ({row['role']})"
+
+
+def test_design_lab_gateway_is_the_first_address_and_the_plan_holds_nothing_else_in_it(ipam: dict) -> None:
+    """design-lab owns the slots, node addresses and MACs; this repo never seeds an address inside the range."""
+    gateway = ipaddress.ip_address(ipam["design_lab"]["gateway"])
+    assert gateway == DESIGN_LAB.network_address + 1
+    inside = [r["hostname"] for r in ipam["addresses"] if ipaddress.ip_address(r["address"]) in DESIGN_LAB]
+    assert not inside, f"{inside} sit in design-lab's range"
+    for rng in ipam["ranges"]:
+        assert ipaddress.ip_address(rng["start"]) not in DESIGN_LAB and ipaddress.ip_address(rng["end"]) not in DESIGN_LAB
+
+
+def test_design_lab_oob_allow_names_only_production_hosts_and_is_empty_until_the_mvp(ipam: dict) -> None:
+    """The MVP (design-lab LR-5) adds iag-01 in its own PR; until then the range reaches no production host."""
+    allow = ipam["design_lab"]["oob_allow"]
+    hosts = {r["hostname"]: r for r in ipam["addresses"]}
+    for name in allow:
+        assert name in hosts, f"{name} is not a host in topology/ipam.yaml"
+        assert ipaddress.ip_address(hosts[name]["address"]) in OOB
+        assert name not in ("oob-gw", "eve", "vault", "netbox"), f"{name} is never a design-lab destination"
+    assert allow == [], "the walking skeleton needs no production host; iag-01 arrives with design-lab's MVP"
