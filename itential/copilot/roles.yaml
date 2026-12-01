@@ -2,7 +2,8 @@
 # on each environment; nothing else lists a role. Read by:
 #  - ansible/playbooks/tasks/ldap-service-account.yml (the group's assignedRoles, both environments)
 #  - ansible/playbooks/copilot-access.yml (the three custom roles, production)
-#  - verify/test-05b-dev-copilot.sh (S12.7: whoami roles are a subset of prod; S12.8: the allowed snapshot delta)
+#  - verify/test-05b-dev-copilot.sh (S12.7: whoami roles are a subset of prod; S12.8: the allowed snapshot delta),
+#    deleted with the dev tier by ADR 0089: production's svc-copilot has no live verify until a production-only one
 #  - tests/test_copilot_access.py (the deny list and the method prefixes, written into the test independently)
 #
 # A role is (provenance, name), exactly as GET /authorization/roles returns it on 6.5.2. Measured on production

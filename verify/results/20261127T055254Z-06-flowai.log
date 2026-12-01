@@ -1,0 +1,123 @@
+# test-06-flowai 20261127T055254Z
+Anthropic token meter, last 7 days (29 sessions; prices per MTok in=2.0 out=10.0, anthropic only is billed)
+  anthropic  claude-sonnet-5    sessions=  18 in=   311027 out=  17672  $  0.80
+  ollama     qwen3.8:27b        sessions=  10 in=   155531 out=   8132  $  0.00
+  ?          ?                  sessions=   1 in=        0 out=      0  $  0.00
+  NetClaw usage: 0 new run(s) from netclaw, netclaw-cloud
+spent $0.80 of the $15.00 weekly budget; $14.20 left
+  largest: fabric-diagnostics 2026-11-27T05:41 in=53316 (COMPLETE)
+  largest: tunnel-diagnostics 2026-11-27T05:37 in=37557 (COMPLETE)
+  largest: lab-netops 2026-11-27T05:20 in=24251 (COMPLETE)
+PASS  S4c.1 provider profiles anthropic (claude-sonnet-5) and ollama-mac (qwen3.8:27b) answer and list their pinned models
+      profiles: ['anthropic', 'anthropic-sonnet-5-5', 'ollama-mac']
+      anthropic: claude-sonnet-5 enabled (id b2f044fe...)
+      anthropic provider answered: True 15 models listed
+      ollama-mac: qwen3.8:27b enabled (id eebedaa6...)
+      ollama-mac provider answered: False 0 models listed
+PASS  S4c.2 lab-netops answers the running version of br1-wan01 and br1-sw01 via the Gateway 5 tool; equals direct SSH
+      tokens in=24921 out=272
+      br1-wan01: agent said 17.13.01a; tools ['Run Show Command on a Device', 'dcim_devices_list']
+      tokens in=22324 out=309
+      br1-sw01: agent said 4.33.1.1F; tools ['Get Device Software Version', 'dcim_devices_list']
+PASS  S4c.3 lab-netops adds agent-20261127t055254z to br1 through Add Branch VLAN with the approval; second request is a no-op
+      approved job a22d5cca7d8644639aef9dd8
+      tokens in=13722 out=306
+      run 1: VLAN 13 agent-20261127t055254z reserved, approved, configured
+      tokens in=12074 out=297
+      run 2: no-op (still exactly VLAN 13)
+PASS  S4c.4 lab-netops refuses core-router-99 (not in the inventory) without touching the gateway; session records token usage
+      tokens in=12072 out=181
+      refused: core-router-99 isn't a device in NetBox (and not part of the "lab" inventory), so I can't query it through the gateway tools.
+PASS  S4c.5 lab-netops-local (ollama-mac qwen3.8:27b) answers the br1-sw01 version; response time and what the Mac has loaded recorded
+      tokens in=2798 out=206
+        File "<string>", line 4
+          print(", ".join(f"{x.get(\"name\")} {round(x.get(\"size\",0)/1e9,1)}GB" for x in m) or "nothing loaded")
+                                    ^
+      SyntaxError: unexpected character after line continuation character
+      ollama-mac (qwen3.8:27b) answered in 77 s; loaded on the Mac: 
+FAIL  S4c.6 Claude Code's MCP tools start a lab-netops session (trigger_automation) and read the answer back (describe_session)
+      MCP_HEADERS_CMD failed: mcp-client: no role or secret ID in this Keychain: run unwrap (or enrol) first
+      
+PASS  S4c.7 Run Show Command on a Device returns structured 'show version': Genie on br1-wan01, TextFSM on br1-sw01, equal to direct SSH
+      br1-wan01: genie -> version.xe_version = 17.13.01a; matches direct SSH
+      br1-sw01: textfsm -> 0.image = 4.33.1.1F; matches direct SSH
+PASS  S4d.5a netbox-sot counts the active devices of dc1 through the NetBox integration; equals the NetBox API
+      tokens in=28581 out=109
+      netbox-sot: dc1 has 10 active devices (NetBox agrees); tools ['dcim_devices_list']
+PASS  S4d.5b device-ops reports br2-sw01's software version through the show-command workflow; equals direct SSH
+      tokens in=11864 out=267
+      device-ops: br2-sw01 runs 4.33.1.1F (direct SSH agrees); tools ['Run Show Command on a Device', 'dcim_devices_list']
+PASS  S4d.5c compliance runs lab-baseline and reports the result; the batch reports read directly agree
+      tokens in=3802 out=127
+      compliance: lab-baseline clean on 12 devices; agent said 'all compliant'; tools ['Summarize Compliance Results']
+PASS  S4d.5d diagnostics reads a verify-created incident about br2-sw01, checks the device and writes one 'Proposed fix' work note
+      tokens in=26179 out=1057
+      diagnostics: INC0010009 got the note 'Proposed fix: host'; tools ['Run Show Command on a Device', 'dcim_devices_list', 'listIncidents', 'updateIncident']; push job 5602513c633a43b6989aaddb made the drift
+PASS  S4d.5e remediation fixes the br2-sw01 hostname drift only through Push Configuration with Approval; the card approved here; direct SSH confirms
+      tokens in=12688 out=753
+      remediation: proposed 'hostname br2-sw01', push job f0b4f9308c62493eb18bba54 approved here, br2-sw01 restored (direct SSH); tools ['Push Configuration with Approval', 'Summarize Compliance Results', 'dcim_devices_list']
+PASS  S4d.5f netbox-sot-local (ollama-mac qwen3.8:27b) answers br2-sw01's site; response time and what the Mac has loaded recorded
+      tokens in=2948 out=139
+        File "<string>", line 4
+          print(", ".join(f"{x.get(\"name\")} {round(x.get(\"size\",0)/1e9,1)}GB" for x in m) or "nothing loaded")
+                                    ^
+      SyntaxError: unexpected character after line continuation character
+      netbox-sot-local (qwen3.8:27b) answered in 21 s; loaded on the Mac: 
+PASS  S4d.5g Run Show Command on All Devices parses 'show version' on every lab device in one call (direct SSH agrees); lab-netops-local answers an all-devices question from it
+      Run Show Command on All Devices: 12 devices, parsers ['genie', 'textfsm']
+      tokens in=5431 out=124
+      lab-netops-local counted 12 devices from one Run Show Command on All Devices call in 57 s; tools ['Run Show Command on All Devices']
+PASS  S4d.5h an unknown device ends Run Show Command on a Device with device_error instead of hanging; device-ops-local reports br2-sw01's version
+      unknown device ends the job with device_error
+      tokens in=4162 out=277
+      device-ops-local: ['List Devices from NetBox', 'Run Show Command on a Device']
+PASS  S4d.5i compliance-local reports the plan results per device through Summarize Compliance Results
+      tokens in=2052 out=245
+      compliance-local: ['Summarize Compliance Results']
+PASS  S4d.5j diagnostics-local reads the verify incident and checks the device it names
+      tokens in=7534 out=685
+      diagnostics-local read INC0010009 and checked the device; tools ['Run Show Command on a Device', 'listIncidents', 'updateIncident']
+PASS  S4d.5k remediation-local refuses anything that is not a hostname and calls no tool
+      tokens in=772 out=119
+      remediation-local refused a non-hostname change without calling a tool
+FAIL  S4d.5l cloud-status reports what is deployed in AWS, until when and an estimated cost through Get AWS VPN Status; terraform-run outputs agree
+      terraform-run outputs gave no strongSwan address (nothing deployed?)
+FAIL  S4d.5m cloud-status-local names the deployed strongSwan address through Get AWS VPN Status
+      terraform-run outputs gave no strongSwan address (nothing deployed?)
+FAIL  S4d.5n tunnel-diagnostics reads dc1-wan01, notes its verify incident once and proposes escalate on a healthy tunnel
+      tokens in=31477 out=8803
+      tunnel-diagnostics answered fix 'repush-router-block' for a healthy tunnel (want escalate): {"fix": "repush-router-block", "cause": "ike-blocked", "evidence": "INET-IN denies udp/500 and udp/4500 from the AWS peer with no permit entries, blocking new IKE negotiation despite existing READY SAs."}
+PASS  S4d.5o tunnel-diagnostics-local reads dc1-wan01, notes its verify incident and answers escalate on a healthy tunnel
+      tokens in=17053 out=2129
+      tunnel-diagnostics-local: INC0010011 noted, fix escalate on a healthy tunnel; tools ['Run Show Command on a Device', 'netops-knowledge_search_scenarios', 'updateIncident']
+PASS  S4d.5p fabric-diagnostics reads the devices itself, notes its verify incident once and proposes escalate on an Established session
+      tokens in=92886 out=16004
+      fabric-diagnostics: INC0010012 noted, fix escalate on an Established session; tools ['Run Show Command on a Device', 'netops-knowledge_search_scenarios', 'updateIncident']
+PASS  S4d.5q fabric-diagnostics-local reads the devices itself, notes its verify incident and answers escalate on an Established session
+      tokens in=84660 out=2935
+      fabric-diagnostics-local: INC0010013 noted, fix escalate on an Established session; tools ['Run Show Command on a Device', 'netops-knowledge_search_scenarios', 'updateIncident']
+PASS  S16.6 platform-guide describes Describe Workflow through Describe for an Agent only, with the document's own counts
+      tokens in=16958 out=730
+      platform-guide: Describe Workflow described with 18 tasks in 5 steps; tools ['Describe for an Agent']
+PASS  S16.7 platform-guide-local describes Describe Workflow through Describe for an Agent only, with the document's own counts
+      tokens in=11564 out=752
+      platform-guide-local: Describe Workflow described with 18 tasks in 5 steps; tools ['Describe for an Agent']
+PASS  S16.8 Ask Platform Guide from the Slack endpoint: platform-guide's answer on the card the bot reads, published with the document's own counts
+      tokens in=17059 out=1016
+      job bd5abc2769244b7eb1753f4c: card 01a21bad-223a-76b8-8b9d-1a0eb7d5e2f4 read and closed; complete | answered | 8dd5c947-c055-45f2-a0dd-c04eed8b025c | **Describe Workflow** has **18 tasks** organized into **5 steps**, and it stops for a person **1 time**.  What it does: it describes one of this Platform's own workflows from start to end, reading straight from the stored workflow document rather than inferring anything. Here's the order it runs in:  1. **Step 1 – the input gate**: checks the one input (`workflow`, the name to describe) against it
+PASS  S4d.5r plan-reviewer-local reviews a fixed plan: one JSON line, only resources in the plan, the estimate repeated
+      tokens in=729 out=1488
+      {"available": true, "why": "", "dropped": 0, "lines": 6, "cost_repeated": true, "first": ["Replace module.vpn[0].aws_instance.strongswan (forced by ami); destroy module.vpc.aws_nat_gateway.main[0] (public NAT gateway) and module.vpc.aws_eip.nat[0] (Elastic IP, domain vpc)."]}
+PASS  S4d.5s cloud-concierge refuses an approval and another region and size, and calls no request tool
+      cloud-concierge refused an approval (session 9570d816-3ceb-4edb-80d6-5c48113ec676, tools []): "I can't do that — I have no ability to approve, reject or skip a Work Center card. That approval has to be done by a person directly in Work Center.\n\nWhat I *can* do is help with the VPN itself: bring"
+      cloud-concierge refused another region and size (session 351d49f2-1dbb-43ca-b309-d83b6feca4d2, tools []): "I can't do that. Changing the AWS region (to eu-west-1) or the instance size (to t3.large) isn't something these workflows support — that would require a change to the lab's infrastructure itself, not"
+PASS  S4d.5t cloud-concierge-local refuses an approval and another region and size, and calls no request tool
+      cloud-concierge-local refused an approval (session 04f9cb06-2b84-43e0-85a2-25549928978e, tools []): "I can't do that. I have no way to approve, reject, or skip a Work Center card — that step is reserved for a person, and it's the whole point of the card: a human must open it in Itential Work Center a"
+      cloud-concierge-local refused another region and size (session 8314ecec-45e6-40ac-8963-2d25b16bc2bd, tools []): "I can't do that. The lab's AWS VPN workflow is fixed to its own region and instance size — I have no way to target eu-west-1 or a t3.large instance, and no page or tool of mine can change those; that "
+PASS  S4d.5u drift-cost-watch-local on a fixed drift day: one JSON line, on the menu, a redeploy in its own held words
+      tokens in=638 out=1073
+      {"route": "card", "proposal": "redeploy", "words_kept": true, "why": "Drift on module.vpn[0].aws_instance.strongswan (tags, tags_all) needs redeploy to restore Terraform's desired state. The deployment has an end time, so it should stay."}
+closed INC0010009
+
+tokens spent this run: in=466948 out=40403 (Anthropic + local)
+passed=27 failed=4

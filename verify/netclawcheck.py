@@ -149,6 +149,9 @@ def gbac(tier: str) -> None:
     names = {g["_id"]: g["name"] for g in adm.req("GET", "/authorization/groups?limit=100")[1]["results"]}
     access = VERSIONS["automation_access"]
     base, write = set(access["read"][tier]), set(access["write"])
+    # control-plane Studio (2026-11-28): the tier's builder groups also write every automation but the eval suite's
+    builders = set(access.get("write_builders", {}).get(tier, []))
+    evals = set(access["eval"]) | set(access["eval_runner"]) | set(access["eval_jobs"])
     wrong, netclaw_seen = [], []
     autos = adm.req("GET", "/operations-manager/automations?limit=200")[1]["data"]
     for a in autos:
@@ -162,9 +165,12 @@ def gbac(tier: str) -> None:
             want = {"admin_group", VERSIONS["eval_access"]["run"]["group"]}
         elif a["name"] in access["eval_runner"]:
             want = {"admin_group", VERSIONS["eval_access"]["approve"]["group"]}
+        elif a["name"] in access["eval_jobs"]:
+            want = {"admin_group", VERSIONS["eval_access"]["jobs"]["group"]}
         else:
             want = base | ({VERSIONS["netclaw"]["group"]} if a["name"] in access["netclaw"] else set())
-        if read != want or {names.get(i, i) for i in g.get("write", [])} != write:
+        want_write = write if a["name"] in evals else write | builders
+        if read != want or {names.get(i, i) for i in g.get("write", [])} != want_write:
             wrong.append((a["name"], sorted(read)))
         if VERSIONS["netclaw"]["group"] in read:
             netclaw_seen.append(a["name"])

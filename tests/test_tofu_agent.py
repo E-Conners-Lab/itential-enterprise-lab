@@ -3,7 +3,8 @@
 The Ubuntu template has no qemu-guest-agent until the host play installs it, and the bpg provider waits its full
 default of 15 minutes for the agent on a first apply and on refreshes. tofu/platform-ha2 set a 2-minute timeout
 after the Phase 2 build (lab-build-lessons); tofu/clab and tofu/itential were copied from a module without it,
-and the clab VM's first apply sat for 15m21s on 2026-09-16. A new VM module must not repeat that.
+and the clab VM's first apply sat for 15m21s on 2026-09-16 (both modules went with their VMs, ADR 0089). A new VM
+module must not repeat that.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import pytest
 TOFU = Path(__file__).resolve().parent.parent / "tofu"
 # The modules that carry the bound. tofu/oob (oob-gw, templates) and tofu/platform (k3s nodes) predate the lesson and
 # still use the provider default; they manage live VMs and change only with the owner's approval (follow-up).
-BOUNDED = ("clab", "itential", "platform-ha2")
+BOUNDED = ("platform-ha2",)  # clab and itential were deleted with the dev stack (ADR 0089)
 VM_MODULES = sorted(
     p
     for p in TOFU.rglob("*.tf")

@@ -1,0 +1,92 @@
+---
+# control-plane Studio write gate (its plan rev 19.6, SYS-05): the gate's TLS certificate from the lab CA.
+# The gate listens on the Mac mini's loopback alias 10.254.254.1 as studio-gate.lab.internal (an /etc/hosts line
+# on the mini). cert-manager on k3s issues it from ClusterIssuer lab-ca, like the Platform's (itential-host.yml),
+# in a namespace of its own. Lifetime 90 days; re-run this play, then the control-plane gate install, to refresh
+# the copy on the mini; `studio gate-open` refuses a build within 14 days of expiry.
+#
+# What it writes, and nothing else:
+#  - namespace studio-gate, Certificate studio-gate and its Secret studio-gate-tls on k3s
+#  - the certificate (with the CA chain) and the key to mode-600 files OUTSIDE this repo (gate_dir); the gate
+#    install copies them to /opt/studio/gate/etc and deletes the key file here
+- name: Issue the Studio write gate's certificate from the lab CA
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ playbook_dir }}/../../.venv/bin/python"
+    kubeconfig: >-
+      {{ lookup('ansible.builtin.env', 'KUBECONFIG_PATH')
+         | default(lookup('ansible.builtin.env', 'HOME') ~ '/.kube/lab-k3s.yaml', true) }}
+    gate_name: studio-gate
+    gate_ip: 10.254.254.1
+    gate_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.config/itential-enterprise-lab/studio/gate"
+  tasks:
+    - name: Namespace that holds only this certificate
+      kubernetes.core.k8s:
+        kubeconfig: "{{ kubeconfig }}"
+        definition: {apiVersion: v1, kind: Namespace, metadata: {name: "{{ gate_name }}"}}
+
+    - name: Certificate from ClusterIssuer lab-ca for the gate name and its loopback alias
+      kubernetes.core.k8s:
+        kubeconfig: "{{ kubeconfig }}"
+        definition:
+          apiVersion: cert-manager.io/v1
+          kind: Certificate
+          metadata: {name: "{{ gate_name }}", namespace: "{{ gate_name }}"}
+          spec:
+            secretName: "{{ gate_name }}-tls"
+            duration: 2160h # 90 days (plan SYS-05); re-run this play and the gate install to refresh the mini's copy
+            renewBefore: 360h
+            commonName: "{{ gate_name }}.lab.internal"
+            dnsNames: ["{{ gate_name }}.lab.internal"]
+            ipAddresses: ["{{ gate_ip }}"]
+            usages: [server auth, digital signature, key encipherment]
+            privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+            issuerRef: {name: lab-ca, kind: ClusterIssuer}
+        wait: true
+        wait_condition: {type: Ready, status: "True"}
+        wait_timeout: 120
+
+    - name: Read the issued secret
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ kubeconfig }}"
+        kind: Secret
+        namespace: "{{ gate_name }}"
+        name: "{{ gate_name }}-tls"
+      register: tls_secret
+      failed_when: tls_secret.resources | length != 1
+
+    - name: A folder of your own for the copies
+      ansible.builtin.file:
+        path: "{{ gate_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Certificate and CA chain
+      ansible.builtin.copy:
+        content: >-
+          {{ tls_secret.resources[0].data['tls.crt'] | b64decode }}{{ tls_secret.resources[0].data['ca.crt'] | b64decode }}
+        dest: "{{ gate_dir }}/tls.crt"
+        mode: "0600"
+
+    - name: Private key
+      ansible.builtin.copy:
+        content: "{{ tls_secret.resources[0].data['tls.key'] | b64decode }}"
+        dest: "{{ gate_dir }}/tls.key"
+        mode: "0600"
+      no_log: true
+
+    - name: The certificate names the gate, carries key identifiers and lasts at least 14 more days
+      ansible.builtin.shell: |
+        set -euo pipefail
+        text="$(openssl x509 -in {{ gate_dir }}/tls.crt -noout -text)"  # LibreSSL on macOS has no -ext
+        grep -q "DNS:{{ gate_name }}.lab.internal" <<<"$text"
+        grep -q "Authority Key Identifier" <<<"$text"
+        openssl x509 -in {{ gate_dir }}/tls.crt -noout -checkend 1209600
+      args: {executable: /bin/bash}
+      changed_when: false
+
+    - name: Where the files are
+      ansible.builtin.debug:
+        msg: "sudo bash ~/PycharmProjects/control-plane-studio/config/studio/gate/install.sh {{ gate_dir }}/tls.crt {{ gate_dir }}/tls.key"

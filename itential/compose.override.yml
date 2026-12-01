@@ -21,6 +21,8 @@ services:
     # no host port of its own: the portal nginx below is the VM's 443 (ADR 0068 step 5)
     environment:
       ITENTIAL_LOG_LEVEL: ${LOG_LEVEL:-info}
+      # 6.7.0 honors audit_enabled and defaults it to false (ENG-30684); keep audit.log (ADR 0088)
+      ITENTIAL_AUDIT_ENABLED: "true"
 
   portal:
     # the dev tier's front door: TLS with the Platform's certificate, /portal/ static, everything else to the Platform

@@ -25,6 +25,8 @@ services:
       ITENTIAL_ENCRYPTION_KEY: ${ITENTIAL_ENCRYPTION_KEY:?ITENTIAL_ENCRYPTION_KEY is required}
       # this node's identity in the cluster: two nodes share one database, so the id must differ
       ITENTIAL_SERVER_ID: "{{ inventory_hostname }}"
+      # 6.7.0 honors audit_enabled and defaults it to false (ENG-30684); keep audit.log (ADR 0088)
+      ITENTIAL_AUDIT_ENABLED: "true"
 {% if vault_enabled | default(false) | bool %}
       # Phase 9a (ADR 0065): the Platform's own Vault client - AppRole itential-platform, read-only, bound to this
       # node's address. The lab CA for Vault's certificate is the ca.crt this node already mounts for MongoDB TLS.

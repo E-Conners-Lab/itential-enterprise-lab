@@ -3,6 +3,9 @@
 # holds it to docs/image-manifest.md 3.5, docs/resource-budget.md, topology/ipam.yaml and
 # tofu/itential. Never 'latest'. Since ADR 0063 (PID 1.30) the VM it describes is the dev stack
 # `itential-dev`, the Copilot sandbox; production reads itential/ha2/versions.yaml for its topology.
+# ADR 0089: the dev stack is retired (`dev.retired` below), VM 205 deleted 2026-12-01, and production is the only
+# Platform. The images, stack and pins here are production's too; `vm:` and `dev:` describe the deleted VM, kept for the
+# dormant dev overlay until a later PR removes both.
 upstream:
   dev_stack_repo: https://github.com/itential/itential-dev-stack
   dev_stack_commit: 2db4b448db683d80f16e532357972e3f3004c0cb # main on 2026-06-24, vendored 2026-09-07
@@ -16,14 +19,16 @@ images:
   # Bumped 2026-10-10 (ADR 0078): Platform 6.6.0 and Gateway 5.5.3, both pushed 2026-10-07, listed the same way.
   # Bumped 2026-10-29 (ADR 0078 amendment): Platform 6.6.1, which replaces 6.6.0 (Itential withdrew the 6.6.0
   # artifacts; the tag is gone from ECR, the staged tarball is the only copy). Gateway 5.5.3 is still the newest.
-  platform: # pushed 2026-10-15 16:13 EDT, 787 MB; same digest as 6.6.1-ecm-6.6.1-fai-1.2.0-gm-1.18.2-lcm-6.6.1-1 (Node 22)
+  # Bumped 2026-11-26 (ADR 0088): Platform 6.7.0 and Gateway 5.5.4, both pushed 2026-11-11, listed the same way.
+  # 6.7.0 was pushed twice within a second; the build carrying the short tags (6.7.0, 6.7, 6) is pinned (runbook 11).
+  platform: # pushed 2026-11-11 20:05 EST, 869 MB; same digest as 6.7.0-ecm-6.7.0-fai-1.3.0-gm-1.18.8-lcm-6.7.0-1
     repository: 497639811223.dkr.ecr.us-east-2.amazonaws.com/automation-platform-config-lcm-flowai
-    tag: "6.6.1"
-    digest: sha256:38f792f3a77df31e6287996408e107fd963746d92344849876fb8c9cc2671031
-  gateway5: # pushed 2026-10-07, 381 MB (5.5.3: sshpass in the image, api.key 0600, dependency CVEs)
+    tag: "6.7.0"
+    digest: sha256:038f8edef4c83ca8c404d348c374b3b4f0a7c5f58f78f797b81f86f58e667a1e
+  gateway5: # pushed 2026-11-11, 380 MB (5.5.4: Go 1.26.10 + x/net CVEs, $GATEWAYSECRET_ refs in Basic auth resolved)
     repository: 497639811223.dkr.ecr.us-east-2.amazonaws.com/automation-gateway5
-    tag: 5.5.3-amd64
-    digest: sha256:e98c8b40c6e5ab18849c3954bc011330902f1c90086fc7753720dc65777e95d0
+    tag: 5.5.4-amd64
+    digest: sha256:b00062540555663e541c360cf3104ff9efa361e24cbaf4a37efc940dd04e9d1f
   gateway4: # pushed 2026-09-02, 173 MB; newest 4.4.x. Staged, not deployed (Gateway 4 deferred, ADR 0035)
     repository: 497639811223.dkr.ecr.us-east-2.amazonaws.com/automation-gateway
     tag: 4.4.1
@@ -180,10 +185,9 @@ terraform_run:
       description: "Approved IOS-XE lines under a revert timer, kept only if the router still works (step 10, F9 2a)"
       filename: itential/config-push-revert.py
       working-directory: "."
-      # exactly the routers in revert_push.targets: their passwords, nothing else (clab-rtr1's is the shared device
-      # password, which every tier's Vault holds)
+      # exactly the routers in revert_push.targets: their passwords, nothing else (clab-rtr1's shared device password
+      # left with clab-rtr1, ADR 0089)
       secrets:
-        - {name: lab-automation-password, type: env, target: LAB_EDGE_PASSWORD_CLAB_RTR1}
         - {name: dc1-wan01-aws-vpn-password, type: env, target: LAB_EDGE_PASSWORD_DC1_WAN01}
     - name: aws-vpn-monitor
       description: "The AWS end's view: readiness (CheckSucceeded) and Verify's signal (the monitor Lambda + metric)"
@@ -235,12 +239,8 @@ fabric_bgp:
 revert_push:
   targets:
     # `teardown_checks`: what must still hold after Tear Down AWS VPN removes the block (R2) - the same checks every
-    # change to that router passed: clab-rtr1's step-10 proof runs, dc1-wan01's change set (held equal by a test)
-    clab-rtr1:
-      {mgmt_host: 10.100.2.11, username: automation, password_alias: lab-automation-password,
-       teardown_checks: {bgp_established: [10.100.3.202, 10.100.3.3],
-                         pings: [{target: 10.100.3.202, source: Loopback0, min_percent: 80}, {target: 10.100.3.3, min_percent: 80}],
-                         settle_seconds: 60}}
+    # change to that router passed: dc1-wan01's change set (held equal by a test). clab-rtr1, the step-10 proof
+    # router, left with the dev stack (ADR 0089).
     # the time-boxed account the window creates (owner, 2026-10-01): its password only in the dev Vault (make
     # edge-account), typed on the router once by hand (the change set's by-hand step); all three go when R1 is signed off
     dc1-wan01:
@@ -357,8 +357,8 @@ skills_lab:
 
 # The lab edge targets Hand Off and Verify AWS VPN may name (step 6; the workflows' target enum). `target` is exactly
 # what cloud-devops-pipeline's lab_edge_render.check_target takes (passed as --target_json, every value checked again
-# there); `outputs` is the AWS end for a target without a deployment of its own (the clab twin), held to
-# clab/versions.yaml aws_twin by tests/test_aws_vpn_targets.py. A target is usable only while `window: open`: dc1-wan01
+# there); `outputs` is the AWS end for a target without a deployment of its own (the clab twin was the only one; it
+# left with the dev stack, ADR 0089). A target is usable only while `window: open`: dc1-wan01
 # waits for the owner's window (build steps 10-11), with its own aliases bound then. The router login is the device
 # account (`username`, its password the Gateway alias the services bind); `psk_path` holds that target's {psk, version}.
 aws_vpn:
@@ -399,48 +399,16 @@ aws_vpn:
     secret_month: 0.40 # the key's Secrets Manager secret
     root_volume_month: 0.64 # the instance's 8 GB gp3 root volume
   targets:
-    clab-rtr1:
-      # closed 2026-10-04 with the dev tier's AWS access (ADR 0070): the twin lives on the dev host, which no longer
-      # runs the AWS VPN. Kept for its render and twin tests.
-      window: closed
-      username: automation
-      monitor: none # the twin has no AWS monitor: Verify's AWS signal is "not applicable" (spec, Verify)
-      psk_path: devices/aws-vpn-clab-rtr1 # the twin's dev-only key: make twin-key (dev Vault only)
-      target:
-        name: clab-rtr1
-        fvrf: INET
-        tunnel_source: GigabitEthernet4
-        front_door_ip: 198.51.100.2
-        loopback_ip: 10.100.3.201
-        router_inner: 169.254.10.1/30
-        aws_inner: 169.254.10.2/30
-        vpc_cidr: 10.0.0.0/16
-        vpc_private_prefixes: [10.0.64.0/20, 10.0.80.0/20]
-        lab_prefixes: [10.100.3.0/24]
-        local_id: lab-edge.lab.internal
-        remote_id: aws-vpn.lab.internal
-        peer_rule: pinned # the twin's "EIP" is TEST-NET-2, never a global address
-        peer_pinned: 198.51.100.20
-        bgp_asn: 65010
-        inside_interfaces: [GigabitEthernet2, GigabitEthernet3]
-        unzoned_interfaces: [GigabitEthernet1, GigabitEthernet4]
-        mgmt_host: 10.100.2.11
-        tunnel_description: IPsec VTI to AWS (Hand Off AWS VPN) # the twin mirrors dc1-wan01
-      outputs:
-        strongswan_eip: 198.51.100.20
-        strongswan_private_ip: 10.0.1.10
-        tunnel_local_inner: 169.254.10.2/30
-        tunnel_remote_inner: 169.254.10.1/30
-        vpc_private_prefixes: [10.0.64.0/20, 10.0.80.0/20]
+    # clab-rtr1, the AWS twin's router on the dev host, closed with ADR 0070 and left with the dev stack (ADR 0089)
     dc1-wan01:
       # opened by the owner (build step 11, 2026-10-01) after the step-10 window saved its prerequisites; closed again
       # when R1 is signed off, together with the alias unbinding (topology/changes/dc1-wan01-lab-edge.yaml after_r1)
       window: open
       username: itential-aws-vpn # the time-boxed account the window creates
       monitor: aws
-      # Hand Off's NetBox read-back (spec "NetBox read-back"; dev reads production NetBox view-only): the records the
-      # step-10 window wrote (netbox-topology + netbox-enrich), each prefix with the site it is scoped to; the card
-      # reports which exist, which are missing and which differ. clab-rtr1 is not a NetBox device, so it has none.
+      # Hand Off's NetBox read-back (spec "NetBox read-back"): the records the step-10 window wrote (netbox-topology +
+      # netbox-enrich), each prefix with the site it is scoped to; the card reports which exist, which are missing and
+      # which differ.
       netbox:
         site: cloud-aws
         interface: Tunnel10
@@ -653,11 +621,16 @@ operations_manager:
 automation_access:
   # the plays' admin login and the alert relay hold admin_group (measured on both tiers); the copilot group keeps
   # svc-copilot's reads (production's values are the ones the department session set by hand); mcp-builders is the
-  # production MCP server's account (ADR 0083: it reads and starts every automation the plays make, edits none)
+  # production MCP server's account (ADR 0083: it reads and starts every automation the plays make, edits none);
+  # studio-builders is control-plane Studio's builder account (owner decision 2026-11-28: reads, starts and edits them,
+  # except the skills eval suite's, which stay the eval groups' alone)
   read:
-    prod: [admin_group, copilot-readonly, mcp-builders]
+    prod: [admin_group, copilot-readonly, mcp-builders, studio-builders]
     dev: [admin_group, copilot-builders]
   write: [admin_group]
+  write_builders:
+    prod: [studio-builders]
+    dev: []
   # the automations NetClaw's group may also read and start: exactly the routes of its tools (the AWS VPN five: ADR 0082
   # amendment A1; they exist on the AWS VPN's tier only, and a name absent from a tier is skipped there)
   netclaw: [Run Show Command on a Device, Describe Job, Add Branch VLAN, platform-guide, platform-guide-local,
@@ -694,6 +667,11 @@ mcp_access:
   group: mcp-builders
   password_env: SVC_MCP_PROD_PASSWORD
 
+# control-plane Studio's builder account svc-studio (make studio-access; itential/studio/roles.yaml): production only.
+# The replay creates the lab inventories with this group once it exists (tasks/platform-assets.yml).
+studio_access:
+  group: studio-builders
+
 # ADR 0084: the skills eval suite's two accounts, production only (the scratch lab is production's). `run` is the
 # runner's agent-tool account: it starts the three agent-tool automations and the eval agents' sessions, reads their
 # jobs, cancels a session it stops at a limit or a stall, deletes each session once scored or stopped, and can neither
@@ -712,6 +690,7 @@ eval_access:
 vm:
   # itential-dev, never `itential` or `mcp`: since the S11 cut-over those names belong to production's load
   # balancer (.71) and tools VM (.81), and reusing either would repoint Claude Code or a verify at the sandbox.
+  # Deleted with the dev stack on 2026-12-01 (ADR 0089), with tofu/itential; 10.100.0.65 is released.
   name: itential-dev
   vm_id: 205
   ip: 10.100.0.65
@@ -730,14 +709,17 @@ stack:
   host_inventory: lab-hosts # the Ubuntu hosts (S4d.6, ADR 0047): reached by Gateway 5, never by Configuration Manager
   mongo_cache_gb: 4
   # local build tag on the VM (ADR 0038); Terraform + netmiko (ADR 0068) and pybatfish (ADR 0076) named in it
-  runner_image: gateway5-runner:5.5.3-py3.12.14-tf1.5.7-nm4.7.0-pb2025.7.7.2423
+  runner_image: gateway5-runner:5.5.4-py3.12.14-tf1.5.7-nm4.7.0-pb2025.7.7.2423
 
-# --- The dev stack for Copilot prototyping (ADR 0063, PID S12). Production is read-only to Copilot, so it builds
-# here instead. Only ansible/playbooks/vars/itential-dev.yml and the dev Makefile targets read this block; a play
-# run without that overlay keeps its production defaults. Every secret is a new .env key with its own name, so a
-# dev run can never regenerate production's ITENTIAL_ENCRYPTION_KEY (losing it loses every stored adapter
-# secret), and the NetBox token is view-only, so a dev workflow that reserves a VLAN fails with 403 by design.
+# --- The dev stack for Copilot prototyping (ADR 0063, PID S12). RETIRED (ADR 0089): production is the only
+# Platform; VM 205 and clab (VM 230) were deleted on 2026-12-01 and every dev Makefile target refuses. The recipe
+# stays dormant until a later PR removes it. Only ansible/playbooks/vars/itential-dev.yml and the dev
+# Makefile targets read this block; a play run without that overlay keeps its production defaults. Every secret
+# is a new .env key with its own name, so a dev run can never regenerate production's ITENTIAL_ENCRYPTION_KEY
+# (losing it loses every stored adapter secret), and the NetBox token is view-only.
 dev:
+  retired: "2026-11-30" # ADR 0089; tests/test_dev_stack_retired.py holds the repo to it
+  deleted: "2026-12-01" # both VMs, their disks and VM 205's snapshot pre-6-7, with the owner's approval
   hostname: itential-dev
   mcp_alias: mcp-dev # the dev MCP server runs as svc-copilot, not admin@itential
   copilot: {user: svc-copilot, group: copilot-builders, password_env: SVC_COPILOT_DEV_PASSWORD}

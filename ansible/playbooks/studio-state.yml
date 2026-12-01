@@ -1,0 +1,159 @@
+---
+# control-plane Studio B0 gate (owner decision 2026-11-27): svc-studio holds every role but administration, so it is
+# switched off until B1 gives it an include-list oracle. `make studio-disable` / `make studio-enable`.
+#
+# disabled: the svc-studio account inactive (no new login), its sessions ended (forceLogout), and the studio-builders
+#           group's assignedRoles emptied (an account that somehow logs in holds nothing). The LDAP entry, the Vault
+#           secret and the studio-proxy AppRole are kept: the LDAP group must keep its one member (groupOfNames), and the
+#           AppRole has no standing secret IDs (each is single use, 10 minutes, minted on demand with the owner's login).
+# enabled:  the account active again. `make studio-enable` then runs studio-access.yml, which gives the group its
+#           roles back from the oracle and, because the password file is gone, sets a NEW password (drift path) into
+#           the file outside the repo: finish with `make vault-login` and `make studio-vault ROTATE=1`.
+# It writes the svc-studio account and the studio-builders group only, and proves the end state by reading both back.
+- name: Set svc-studio on production to {{ studio_state | default('?') }}
+  hosts: ha2-platform[0]
+  become: false
+  gather_facts: false
+  vars_files:
+    - ../../itential/ha2/versions.yaml
+    - ../../itential/versions.yaml
+  vars:
+    ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null
+    platform_local: "http://{{ (vms | selectattr('name', 'equalto', inventory_hostname) | first).ip }}:{{ platform.http_port }}"
+    admin_user: "{{ platform.admin_user }}"
+    admin_pw: "{{ lookup('ansible.builtin.env', 'ITENTIAL_ADMIN_PASSWORD') }}"
+    studio_user: svc-studio
+    studio_group: studio-builders
+  tasks:
+    - name: Only disabled or enabled, and only the Studio account and group
+      ansible.builtin.assert:
+        that:
+          - studio_state | default('') in ['disabled', 'enabled']
+          - studio_user == 'svc-studio'
+          - studio_group is match('studio-')
+        fail_msg: "run with -e studio_state=disabled|enabled (make studio-disable / make studio-enable)"
+        quiet: true
+
+    - name: Log in as {{ admin_user }}
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/login"
+        method: POST
+        body_format: json
+        body: {username: "{{ admin_user }}", password: "{{ admin_pw }}"}
+        status_code: 200
+      register: login
+      no_log: true
+
+    - name: Every account, page by page
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/accounts?limit=100&skip={{ item }}"
+        headers: {Cookie: "{{ login.cookies_string }}"}
+      register: sts_account_pages
+      loop: [0, 100, 200, 300, 400]
+      loop_control:
+        label: "skip={{ item }}"
+
+    - name: Groups
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/groups?limit=100"
+        headers: {Cookie: "{{ login.cookies_string }}"}
+      register: sts_groups
+
+    - name: The account and the group, by name
+      ansible.builtin.set_fact:
+        sts_account: "{{ sts_accounts | selectattr('username', 'equalto', studio_user) | list }}"
+        sts_group: "{{ sts_groups.json.results | selectattr('name', 'equalto', studio_group) | list }}"
+      vars:
+        sts_accounts: "{{ sts_account_pages.results | map(attribute='json.results') | flatten }}"
+
+    - name: Exactly one of each, and the account holds no roles of its own (only the group's)
+      ansible.builtin.assert:
+        that:
+          - sts_account | length == 1
+          - sts_group | length == 1
+          - sts_account[0].assignedRoles | default([]) | length == 0
+        fail_msg: >-
+          found {{ sts_account | length }} {{ studio_user }} account(s), {{ sts_group | length }} {{ studio_group }}
+          group(s); account's own roles: {{ (sts_account[0].assignedRoles | default([]) | length) if sts_account else '-' }}.
+          Nothing changed.
+        quiet: true
+
+    # --- disabled -------------------------------------------------------------------------------------------------
+    - name: Account inactive (no new login) for {{ studio_user }}
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/accounts/{{ sts_account[0]._id }}"
+        method: PATCH
+        headers: {Cookie: "{{ login.cookies_string }}"}
+        body_format: json
+        body: {updates: {inactive: true}}
+        status_code: 200
+      when: studio_state == 'disabled' and not (sts_account[0].inactive | default(false) | bool)
+      changed_when: true
+
+    - name: Its sessions ended
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/accounts/{{ sts_account[0]._id }}/forceLogout"
+        method: POST
+        headers: {Cookie: "{{ login.cookies_string }}"}
+        status_code: [200, 204]
+      when: studio_state == 'disabled'
+      changed_when: true
+
+    - name: Studio group holds no roles, {{ studio_group }}
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/groups/{{ sts_group[0]._id }}"
+        method: PATCH
+        headers: {Cookie: "{{ login.cookies_string }}"}
+        body_format: json
+        body: {updates: {assignedRoles: []}}
+        status_code: 200
+      when: studio_state == 'disabled' and (sts_group[0].assignedRoles | default([]) | length) > 0
+      changed_when: true
+
+    # --- enabled (roles come back through studio-access.yml, which make studio-enable runs next) -------------------
+    - name: Account active again for {{ studio_user }}
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/accounts/{{ sts_account[0]._id }}"
+        method: PATCH
+        headers: {Cookie: "{{ login.cookies_string }}"}
+        body_format: json
+        body: {updates: {inactive: false}}
+        status_code: 200
+      when: studio_state == 'enabled' and (sts_account[0].inactive | default(false) | bool)
+      changed_when: true
+
+    # --- proof: read both back ------------------------------------------------------------------------------------
+    - name: The account read back
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/accounts/{{ sts_account[0]._id }}"
+        headers: {Cookie: "{{ login.cookies_string }}"}
+      register: sts_account_now
+
+    - name: The group read back
+      ansible.builtin.uri:
+        url: "{{ platform_local }}/authorization/groups/{{ sts_group[0]._id }}"
+        headers: {Cookie: "{{ login.cookies_string }}"}
+      register: sts_group_now
+
+    - name: The end state is what was asked
+      ansible.builtin.assert:
+        that:
+          - studio_state != 'disabled' or (acct.inactive | default(false) | bool)
+          - studio_state != 'disabled' or (grp.assignedRoles | default([]) | length == 0)
+          - studio_state != 'enabled' or not (acct.inactive | default(false) | bool)
+        fail_msg: >-
+          {{ studio_user }} inactive={{ acct.inactive | default(false) }},
+          {{ studio_group }} roles={{ grp.assignedRoles | default([]) | length }}
+        quiet: true
+      vars:
+        acct: "{{ sts_account_now.json.data | default(sts_account_now.json) }}"
+        grp: "{{ sts_group_now.json.data | default(sts_group_now.json) }}"
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: >-
+          {{ studio_user }} {{ studio_state }}: inactive={{ acct.inactive | default(false) }},
+          {{ studio_group }} roles={{ grp.assignedRoles | default([]) | length }}
+      vars:
+        acct: "{{ sts_account_now.json.data | default(sts_account_now.json) }}"
+        grp: "{{ sts_group_now.json.data | default(sts_group_now.json) }}"

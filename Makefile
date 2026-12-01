@@ -6,10 +6,11 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
-PHASES := oob-network platform network-topology itential flowai observability platform-ha2 config-secrets-code identity ddi containerlab firewall-track
+# itential and flowai left the list with the dev stack they built since ADR 0063 (ADR 0089); production is platform-ha2.
+PHASES := oob-network platform network-topology observability platform-ha2 config-secrets-code identity ddi containerlab firewall-track
 
-.PHONY: help bootstrap lint test up verify mcp-access mcp-enrol mcp-wrap mcp-revoke mcp-check vault-mcp-tokens vault-mcp-setup platform-ha2-tools vault-dev vault vault-status vault-init vault-unseal vault-config vault-snapshot vault-revoke-root vault-admin-user vault-login vault-logout vault-cutover aws-key deploy-key twin-key edge-account edge-account-line knowledge-token knowledge-pull-token knowledge-mcp-secret netops-knowledge discover netbox-enrich tokens agents-push observability-refresh plan-oob plan-platform plan-itential plan-platform-ha2 plan-clab \
-	netbox-token-dev clab-dev dev-stack verify-dev prod-snapshot copilot-prod $(addprefix phase-,$(PHASES))
+.PHONY: help bootstrap lint test up verify mcp-access mcp-enrol mcp-wrap mcp-revoke mcp-check vault-mcp-tokens vault-mcp-setup platform-ha2-tools vault-dev vault vault-status vault-init vault-unseal vault-config vault-snapshot vault-revoke-root vault-admin-user vault-login vault-logout vault-cutover aws-key deploy-key edge-account edge-account-line knowledge-token knowledge-pull-token knowledge-mcp-secret netops-knowledge discover netbox-enrich tokens agents-push observability-refresh plan-oob plan-platform plan-platform-ha2 \
+	netbox-token-dev clab-dev dev-stack dev-retired phase-itential phase-flowai prod-snapshot copilot-prod $(addprefix phase-,$(PHASES))
 
 help: ## Show targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
@@ -49,11 +50,7 @@ plan-platform: ## Phase 3: show what tofu would change (read-only)
 plan-platform-ha2: ## Phase 8: show what tofu would change for the production environment (read-only)
 	@$(load_env) cd tofu/platform-ha2 && tofu init -input=false >/dev/null && tofu plan -input=false
 
-plan-itential: ## Phase 5: show what tofu would change for the dev stack VM (read-only)
-	@$(load_env) cd tofu/itential && tofu init -input=false >/dev/null && tofu plan -input=false
-
-plan-clab: ## Show what tofu would change for the Containerlab VM (read-only)
-	@$(load_env) cd tofu/clab && tofu init -input=false >/dev/null && tofu plan -input=false
+# plan-itential and plan-clab went with tofu/itential and tofu/clab: their VMs were deleted (ADR 0089).
 
 lint: ## Run every CI check locally
 	pre-commit run --all-files
@@ -148,14 +145,16 @@ skills-lab-creds: ## Skills eval scratch lab: the eval credentials into DEST=<un
 
 # Phase 5. NetBox registration first (inventory source), then the VM, then the images (staged on the host;
 # a missing one needs `aws sso login --profile itential-ecr`), then the stack, adapters and workflows.
+# RETIRED (ADR 0089): the dev stack's VMs were deleted on 2026-12-01 and production is the only Platform. Every dev
+# target below refuses through dev-retired; the recipes stay as the record until a later PR removes the overlay.
 # Since ADR 0063 this is the dev stack (itential-dev, .65): every Platform play carries $(DEV) and the
-# read-only NetBox token. It verifies with verify-dev, never verify/run.sh - that suite targets production
-# and its S4.4 writes NetBox and EVE-NG devices.
+# read-only NetBox token. It verified with verify-dev (deleted by ADR 0089), never verify/run.sh - that suite targets
+# production and its S4.4 writes NetBox and EVE-NG devices.
 # The prerequisites are Make targets, not recipe lines, so `make up` builds them first: every dev Platform play
 # needs NETBOX_DEV_RO_TOKEN (load_env_dev) and the dev inventory names the running clab nodes. Both are idempotent.
-phase-itential: netbox-token-dev clab-dev ## Phase 5: read-only NetBox token + clab (prerequisites) -> NetBox VM -> tofu apply -> resolver alias -> host (lab-CA cert, clab route) -> images -> dev stack + gateway + adapters + workflows (ADR 0063)
+phase-itential: dev-retired netbox-token-dev clab-dev ## RETIRED (ADR 0089): Phase 5, the dev stack (ADR 0063)
 	$(load_env) cd ansible && ansible-playbook playbooks/netbox-vms.yml
-	$(load_env) cd tofu/itential && tofu init -input=false >/dev/null && tofu apply -input=false -auto-approve
+	@# tofu/itential, which created VM 205 here, was deleted with the VM (ADR 0089)
 	$(load_env) cd ansible && ansible-playbook playbooks/oob-gw.yml --tags dns
 	$(load_env_dev) cd ansible && ansible-playbook -i inventory/netbox.yml $(DEV) playbooks/itential-host.yml
 	images/fetch.sh itential
@@ -165,12 +164,12 @@ phase-itential: netbox-token-dev clab-dev ## Phase 5: read-only NetBox token + c
 # Phase 6 (PID S4c + S4d): after itential.yml re-imports the workflows, platform.yml wires Configuration
 # Manager (Golden Config, compliance, device groups; more elements as they land) and flowai.yml re-resolves
 # the agents' tool references (ADR 0038 rule). Order matters: itential -> platform -> flowai.
-phase-flowai: ## Phase 6 on the dev stack: workflows re-imported -> applications wired to the clab devices -> ollama-mac profile + local agents (ADR 0063)
+phase-flowai: dev-retired ## RETIRED (ADR 0089): Phase 6 on the dev stack (ADR 0063)
 	$(load_env_dev) cd ansible && ansible-playbook -i inventory/netbox.yml $(DEV) playbooks/itential.yml
 	$(load_env_dev) cd ansible && ansible-playbook -i inventory/netbox.yml $(DEV) playbooks/platform.yml
 	$(load_env_dev) cd ansible && ansible-playbook -i inventory/netbox.yml $(DEV) playbooks/flowai.yml
 
-vault-dev: ## Phase 9a: the dev tier's own Vault on itential-dev (dev secrets only, auto-unseal from the VM) -> KV, AppRoles, seeds (ADR 0065)
+vault-dev: dev-retired ## RETIRED (ADR 0089): the dev tier's own Vault on itential-dev (ADR 0065)
 	$(load_env_dev) cd ansible && ansible-playbook -i inventory/netbox.yml $(DEV) playbooks/vault-dev.yml
 
 # Phase 9a step 3 (ADR 0065): production's Vault on k3s. `make vault` installs it and never unseals it; the owner
@@ -234,8 +233,7 @@ aws-key: ## AWS VPN, OWNER, in YOUR terminal: a new itential-terraform access ke
 deploy-key: ## AWS VPN: a read-only deploy key for cloud-devops-pipeline, private half straight into TIER=dev|prod's Vault
 	.venv/bin/python scripts/deploy-key-to-vault.py $(TIER)
 
-twin-key: ## AWS VPN (dev only): the clab AWS twin's tunnel key, made in memory, straight into the dev Vault
-	.venv/bin/python scripts/twin-key-to-vault.py
+# twin-key (the clab AWS twin's tunnel key, dev Vault only) left with clab-rtr1 (ADR 0089).
 
 # ADR 0068 step 10: the time-boxed account dc1-wan01's window uses. Run edge-account BEFORE the dev converge that binds
 # its alias (the converge refuses otherwise); edge-account-line in the window: the router gets the type-9 hash only.
@@ -300,15 +298,21 @@ vault-cutover: ## Phase 9a step 5: the Platform and the Gateway read their crede
 	verify/test-09a-vault.sh
 	scripts/vault-prod.sh snapshot
 
-# ADR 0063: the Copilot sandbox. Order matters: the read-only NetBox token before any dev Platform play, the
-# Containerlab devices before the dev inventory that names them. prod-snapshot MODE=save before and
-# MODE=compare after is the proof that none of it reached production.
-netbox-token-dev: ## A view-only NetBox user and a write_enabled=false token for the dev stack, persisted to .env (ADR 0063)
+# ADR 0063: the Copilot sandbox, RETIRED by ADR 0089 (VMs deleted 2026-12-01). Each target refuses before its first
+# recipe line, so nothing builds a dev stack again by accident; the recipes are the dormant record until a later PR
+# removes them with the dev overlay.
+dev-retired:
+	@echo "The dev stack (itential-dev, clab) is retired: ADR 0089. Production is the only Platform." >&2; exit 1
+
+# Order matters: the read-only NetBox token before any dev Platform play, the Containerlab devices before the dev
+# inventory that names them. prod-snapshot MODE=save before and MODE=compare after was the proof that none of it
+# reached production.
+netbox-token-dev: dev-retired ## RETIRED (ADR 0089): the dev stack's view-only NetBox token (ADR 0063)
 	$(load_env) cd ansible && ansible-playbook playbooks/netbox-token-dev.yml
 
-clab-dev: ## Containerlab VM -> route on oob-gw -> images (C8000v and vEOS from EVE-NG) -> Docker + containerlab + vrnetlab -> dev topology -> verify (ADR 0063)
+clab-dev: dev-retired ## RETIRED (ADR 0089): the Containerlab VM and the dev topology (ADR 0063)
 	$(load_env) cd ansible && ansible-playbook playbooks/netbox-vms.yml
-	$(load_env) cd tofu/clab && tofu init -input=false >/dev/null && tofu apply -input=false -auto-approve
+	@# tofu/clab, which created VM 230 here, was deleted with the VM (ADR 0089)
 	$(load_env) cd ansible && ansible-playbook playbooks/oob-gw.yml --tags routes
 	images/fetch.sh c8000v
 	images/fetch.sh veos
@@ -316,20 +320,15 @@ clab-dev: ## Containerlab VM -> route on oob-gw -> images (C8000v and vEOS from 
 	images/fetch.sh clab-load
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/clab-host.yml
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/clab-dev.yml
-	CLAB_DEV_ONLY=1 verify/test-12a-clab-dev.sh
 
-dev-stack: phase-itential phase-flowai verify-dev ## The whole dev stack; phase-itential brings netbox-token-dev and clab-dev first (ADR 0063)
+# verify-dev and its four scripts (test-05b, -09a-vault-dev, -12a, -16-netclaw-dev) were deleted by ADR 0089.
+dev-stack: dev-retired phase-itential phase-flowai ## RETIRED (ADR 0089): the whole dev stack (ADR 0063)
 
-verify-dev: ## Dev tier only: Containerlab topology and the dev stack; never part of make verify, so a torn-down dev stack cannot turn it red
-	verify/test-12a-clab-dev.sh
-	verify/test-05b-dev-copilot.sh
-	verify/test-09a-vault-dev.sh
-	verify/test-16-netclaw-dev.sh
-
-# ALLOW=path is the compare allowlist: without it a compare after `make copilot-prod` always fails (test-05b S12.8
-# derives the allowlist from itential/copilot/roles.yaml). prod-snapshot.py also passes with an empty section (a
-# renamed endpoint answers an empty list), so snapshot-sanity.py then refuses the fingerprint just written.
-prod-snapshot: ## GET-only fingerprint of production: MODE=save before a dev build, MODE=compare [ALLOW=path] after (ADR 0063)
+# ALLOW=path is the compare allowlist: without it a compare after `make copilot-prod` always fails (the allowlist comes
+# from itential/copilot/roles.yaml; test-05b S12.8 derived it until ADR 0089 deleted the script). prod-snapshot.py
+# also passes with an empty section (a renamed endpoint answers an empty list), so snapshot-sanity.py then refuses
+# the fingerprint just written.
+prod-snapshot: ## GET-only fingerprint of production: MODE=save before a change, MODE=compare [ALLOW=path] after (ADR 0063, 0070)
 	@[ "$(MODE)" = save ] || [ "$(MODE)" = compare ] || { echo "MODE=save or MODE=compare"; exit 1; }
 	@[ -z "$(ALLOW)" ] || [ "$(MODE)" = compare ] || { echo "ALLOW applies to MODE=compare only"; exit 1; }
 	$(load_env) .venv/bin/python verify/prod-snapshot.py --$(MODE)$(if $(ALLOW), --allow $(ALLOW),)
@@ -347,6 +346,37 @@ platform-ha2-tools: ## The production tools VM alone: MCP server, directory, Bat
 
 mcp-access: ## svc-mcp on production: LDAP user, mcp-builders group, its access (RECREATE_INVENTORIES=1, then replay)
 	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/mcp-access.yml $(if $(RECREATE_INVENTORIES),-e mcp_recreate_inventories=true,)
+
+# control-plane Studio B0 (its PID Amendment v3.1): svc-studio, the account Studio pick builds log in as
+.PHONY: studio-access studio-vault studio-vault-role studio-disable studio-enable studio-login-check studio-role-check studio-gate-cert
+studio-access: ## svc-studio on production: builder without administration, studio-builders on the lab's objects; password to a 600 file outside the repo (RECREATE_INVENTORIES=1, then replay)
+	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-access.yml $(if $(RECREATE_INVENTORIES),-e studio_recreate_inventories=true,)
+
+studio-vault: ## svc-studio's password into production's Vault + AppRole studio-proxy (make vault-login first; ROTATE=1)
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	.venv/bin/python scripts/studio-to-vault.py $(if $(ROTATE),--rotate,)
+
+studio-vault-role: ## Re-apply policy + AppRole studio-proxy to the password already in Vault, then prove it (make vault-login first)
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	.venv/bin/python scripts/studio-to-vault.py --role
+
+studio-disable: ## svc-studio OFF: account inactive, sessions ended, studio-builders roles emptied (Vault/AppRole kept)
+	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-state.yml -e studio_state=disabled
+
+studio-enable: ## svc-studio ON again: account active + roles back via studio-access (new password: then vault-login, studio-vault ROTATE=1)
+	$(load_env) cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/studio-state.yml -e studio_state=enabled
+	$(MAKE) studio-access
+
+studio-login-check: ## Does svc-studio's stored password log in? Status only (make vault-login first)
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	.venv/bin/python scripts/studio-to-vault.py --login-check
+
+studio-role-check: ## Is svc-studio a builder without administration that sees Gateway5? Its own whoami + safe refusal probes (make vault-login first)
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	.venv/bin/python scripts/studio-to-vault.py --role-check
+
+studio-gate-cert: ## The Studio write gate certificate (studio-gate.lab.internal, 90 days) from lab-ca; PEMs to a 600 folder outside the repo for the gate install
+	cd ansible && ansible-playbook -i localhost, playbooks/studio-gate-cert.yml
 
 # A prompt-only change: PATCH prompt.instructions on agents that already exist, touching no tool
 # binding (itential/agents/push.py). `make phase-flowai` is still the path after a workflow import,
