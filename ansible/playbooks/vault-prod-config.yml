@@ -4,8 +4,9 @@
 # .env, all through the task file the dev tier proved (tasks/vault-config.yml); the MCP server's client roles come
 # from tasks/vault-mcp-tokens.yml (ADR 0083), design-lab's from tasks/vault-design-lab.yml (ADR 0092). Then the
 # binding is proven on the real path instead of assumed: a one-use, five-minute secret ID per role and host must log in
-# from that host, and one from this workstation must be refused. The token is the root token from the owner's init file (VAULT_INIT_FILE), read
-# without printing it; VAULT_TOKEN overrides it (for example the owner's lab-admin login, now that root is revoked).
+# from that host, and one from this workstation must be refused. The token is the root token from the owner's init
+# file (VAULT_INIT_FILE), read without printing it; VAULT_TOKEN overrides it (for example the owner's lab-admin login,
+# now that root is revoked).
 - name: Configure production's Vault
   hosts: localhost
   connection: local
