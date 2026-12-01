@@ -23,7 +23,7 @@ TD = json.loads((ROOT / "itential" / "workflows" / "tear-down-aws-vpn.json").rea
 TASKS = TD["tasks"]
 TR = TD["transitions"]
 VERSIONS = build.VERSIONS
-# clab-rtr1 left versions.yaml with the dev stack (ADR 0088); its entry stays the fixture for a target with no AWS
+# clab-rtr1 left versions.yaml with the dev stack (ADR 0089); its entry stays the fixture for a target with no AWS
 # deployment, the path the plan still carries
 TWIN = yaml.safe_load((ROOT / "tests" / "fixtures" / "clab-rtr1.yaml").read_text())
 
@@ -49,7 +49,7 @@ def _entry(target: str) -> dict:
 
 
 def _plan(d: dict, twin: bool = False) -> dict:
-    """`twin`: tables that include clab-rtr1 (tests/fixtures, retired with the dev stack by ADR 0088) - its path (no
+    """`twin`: tables that include clab-rtr1 (tests/fixtures, retired with the dev stack by ADR 0089) - its path (no
     AWS deployment) is still the code a twin would take."""
     entry = TWIN["aws_vpn_target"]
     targets = {**build.TEARDOWN_TARGETS, "clab-rtr1": {k: entry[k] for k in ("target", "username", "monitor")}} \
@@ -91,7 +91,7 @@ def test_the_second_call_pushes_the_removal_lines_with_the_routers_own_checks() 
 
 @pytest.mark.parametrize("d, says", [
     ({"target": "br1-wan01"}, "is not a router Tear Down may change"),
-    ({"target": "clab-rtr1"}, "is not a router Tear Down may change"),  # closed by ADR 0070, retired by ADR 0088
+    ({"target": "clab-rtr1"}, "is not a router Tear Down may change"),  # closed by ADR 0070, retired by ADR 0089
     ({"target": "dc1-wan01", "removal": _removal("dc1-wan01", rc=1)}, "gave no lines"),
     ({"target": "dc1-wan01", "removal": _removal("clab-rtr1")}, "gave no lines"),  # an answer for another router
     ({"target": "dc1-wan01", "removal": _removal("dc1-wan01", lines="")}, "gave no lines"),

@@ -27,7 +27,6 @@ disk (VM 110 NetBox and VM 300 EVE-NG).
 | `k3s-01` | 3 | Ubuntu 24.04 cloud | 4 | 12 | 80 | 30 GB OS + 50 GB Longhorn |
 | `k3s-02` | 3 | Ubuntu 24.04 cloud | 4 | 12 | 80 | |
 | `k3s-03` | 3 | Ubuntu 24.04 cloud | 4 | 12 | 80 | |
-| 205 `itential-dev` | 5 | Ubuntu 24.04 cloud | 8 | 24 | 160 | dev stack for Copilot prototyping, returned by ADR 0063 (2026-09-16) under a new name; **retired 2026-11-30 (ADR 0088): stopped, onboot=0, its RAM free; counted here until its disk is deleted**. The VM `itential` was retired 2026-09-10 at S11.8 (ADR 0053); its names `itential` and `mcp` stay with production |
 | `nios` | 13 | NIOS 9.0.8 IB-V825 | 2 | 16 | 150 | vendor minimum for IB-V825 with the resizable image |
 | `ddi-fallback` | 11 | Ubuntu 24.04 cloud | 2 | 2 | 20 | BIND9 + Kea containers, host networking |
 | `panorama` | 13 | Panorama 11.1 | 8 | 16 | 141 | 81 system + 60 log disk; Management Only mode accepted; **lever 2 pulled with ADR 0053 (24 -> 16 GB)**. Vendor floor is 16/64, EVE-NG and community run 8/16 (manifest 2.2) |
@@ -42,20 +41,19 @@ disk (VM 110 NetBox and VM 300 EVE-NG).
 | `redis-03` | 8 | Ubuntu 24.04 cloud | 1 | 2 | 16 | Redis 7.4 + Sentinel |
 | `iag-01` | 8 | Ubuntu 24.04 cloud | 4 | 6 | 60 | Gateway 5 cluster (gateway5, etcd, runner) |
 | `tools-01` | 8 | Ubuntu 24.04 cloud | 4 | 8 | 40 | MCP server, Ollama (in-lab model) |
-| `clab` | 12 | Ubuntu 24.04 cloud | 8 | 20 | 60 | VM 230, CPU type `host` for nested KVM. Docker + Containerlab, built now for the dev topology (ADR 0063): 2 C8000v (~4 GB each) + 2 vEOS-lab (4 GB each, as in EVE-NG; 16 -> 20 GB on 2026-09-17 after the switches ran out of memory at 2 GB), all vrnetlab in nested KVM (ADR 0063 amendment 2026-09-16); **retired 2026-11-30 (ADR 0088): stopped, onboot=0, its RAM free; counted until its disk is deleted**, and the S10 cEOS CI twin must find another host |
-| **Total** | | | **95** | **300** | **1,455** | dc01 removed (ADR 0050), Panorama 16 GB (lever 2), the eleven S11 VMs added and VM 205 retired at S11.8 (ADR 0053), VM 205 back as `itential-dev` (ADR 0063): +8 vCPU / 24 GB / 160 GB |
+| **Total** | | | **79** | **256** | **1,235** | dc01 removed (ADR 0050), Panorama 16 GB (lever 2), the eleven S11 VMs added and VM 205 retired at S11.8 (ADR 0053); `itential-dev` (VM 205) and `clab` (VM 230), added by ADR 0063, deleted 2026-12-01 (ADR 0089): -16 vCPU / 44 GB / 220 GB |
 | Ceiling | | | 108 | 300 | 1,500 | VMs only; the 200 GB `/srv/images` thin LV takes the pool's allocation to 1,655, which only thin provisioning allows: disk is thin, usage decides (section 1) |
-| **Headroom** | | | **13 vCPU** | **0 GB** | plan; the dev stack's return took the 8 GB that S11.8 gave back plus the 16 GB the ceiling was raised by (ADR 0063), and the vEOS fix the 4 GB it was raised by again (2026-09-17) |
+| **Headroom** | | | **29 vCPU** | **44 GB** | plan; the dev stack's deletion (ADR 0089) gave back the 44 GB its two VMs held. The ceiling stays at the owner-approved 300 GB |
 
-RAM is the binding constraint. The plan sums to **300 GB against the 300 GB ceiling**, exactly on it: the
-eleven production VMs of ADR 0053 are in, VM 205 came out when S11.8 retired the dev-stack (2026-09-10), and it
-came back as `itential-dev` (ADR 0063, 2026-09-16) because Copilot needs a sandbox that is not production; the
-owner raised the ceiling from 280 to 296 GB to hold it, and to 300 GB when the `clab` VM grew 16 -> 20 GB for
-4 GB vEOS switches (2026-09-17). Measured on the hypervisor
+RAM is the binding constraint. The plan sums to **256 GB against the 300 GB ceiling**: the eleven production VMs
+of ADR 0053 are in, VM 205 came out when S11.8 retired the dev-stack (2026-09-10), came back as `itential-dev`
+(ADR 0063, 2026-09-16) because Copilot needed a sandbox that was not production, and went again with `clab` when
+the dev stack was deleted (ADR 0089, 2026-12-01). The owner had raised the ceiling from 280 to 296 GB to hold the
+sandbox, and to 300 GB when the `clab` VM grew 16 -> 20 GB for 4 GB vEOS switches (2026-09-17); it stays there. Measured on the hypervisor
 **2026-09-11: 17 VMs running, 67 vCPU, 222 GB** — `eve-ng`, `netbox-prod`, `oob-gw`, the three k3s nodes and
-the eleven production VMs; `itential-dev` and `clab` add 44 GB, about 266 GB of 314. The firewall-track VMs
-(`nios`, `panorama`, 32 GB) are inside the total, but with no plan headroom left the firewall track now
-depends on the levers in section 5: they are pulled, in order, before those VMs are built.
+the eleven production VMs; `itential-dev` and `clab` added 44 GB until they were deleted (ADR 0089). The
+firewall-track VMs (`nios`, `panorama`, 32 GB) are inside the total and fit in the 44 GB of headroom; the levers in
+section 5 stay available if they are needed.
 
 ## 3. EVE-NG internal budget (inside VM 300: 24 vCPU / 128 GB)
 
@@ -129,8 +127,8 @@ to 128 GB. Recorded here so that Phase 3 does not discover it.
    without complaint; verified by `show system resources` in Phase 10.~~ Pulled with ADR 0053.
 3. ~~**Containerlab 16 -> 12 GB** (frees 4 GB) if only five cEOS nodes are used.~~ No longer holds: the dev
    topology runs two C8000v at ~4 GB each in nested KVM (ADR 0063), with two vEOS at 4 GB, so 20 GB is its floor. What replaces it
-   is operational: **stop the dev topology, or the dev stack's containers,** while the firewall track needs
-   the RAM (frees up to 40 GB of use, not of allocation) - both rebuild from the repo.
+   was operational: stop the dev topology or the dev stack while the firewall track needed the RAM. Moot since
+   ADR 0089 deleted both VMs and gave back their 44 GB.
 4. **k3s nodes 12 -> 10 GB** (frees 6 GB) only if section 4 requests stay under
    18 GB.
 

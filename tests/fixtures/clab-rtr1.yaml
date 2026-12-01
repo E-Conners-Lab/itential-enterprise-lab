@@ -1,5 +1,5 @@
-# clab-rtr1 as itential/versions.yaml held it until ADR 0088 retired the dev stack (2026-11-30): the AWS twin's router on
-# the clab VM, the only target without an AWS deployment of its own (monitor: none, the AWS end's outputs pinned). The
+# clab-rtr1 as itential/versions.yaml held it until ADR 0089 retired the dev stack (2026-11-30): the AWS twin's router on
+# the (since deleted) clab VM, the only target without an AWS deployment of its own (monitor: none, the AWS end's outputs pinned). The
 # workflows still carry that path, so the tests that prove it hand them this entry instead of a live one. Copied
 # verbatim; nothing in the lab reads this file.
 aws_vpn_target:

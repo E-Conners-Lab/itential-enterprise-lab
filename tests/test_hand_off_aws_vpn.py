@@ -22,7 +22,7 @@ WFS = ROOT / "itential" / "workflows"
 HAND = json.loads((WFS / "hand-off-aws-vpn.json").read_text())
 VERIFY = json.loads((WFS / "verify-aws-vpn.json").read_text())
 TARGETS = build.VERSIONS["aws_vpn"]["targets"]
-# clab-rtr1 left versions.yaml with the dev stack (ADR 0088); its entry stays the fixture for a target with no AWS
+# clab-rtr1 left versions.yaml with the dev stack (ADR 0089); its entry stays the fixture for a target with no AWS
 # deployment of its own, the path the plan still carries
 TWIN = yaml.safe_load((ROOT / "tests" / "fixtures" / "clab-rtr1.yaml").read_text())["aws_vpn_target"]
 CDP = Path(os.environ.get("CDP_DIR") or Path.home() / "PycharmProjects" / "cloud-devops-pipeline")  # a checkout at the pin
@@ -30,7 +30,7 @@ PIN = build.VERSIONS["terraform_run"]["repository"]["reference"]
 
 
 
-# The twin's window closed with ADR 0070 (2026-10-04) and it left with the dev stack (ADR 0088), so the generated tables
+# The twin's window closed with ADR 0070 (2026-10-04) and it left with the dev stack (ADR 0089), so the generated tables
 # leave it out; its plan path (a target with no AWS deployment) is still the code a twin would take, so these tests
 # hand the plan a table that includes it.
 def _with_twin(table: dict, keys: tuple) -> dict:

@@ -4,7 +4,7 @@
 `verify/results/`. Results are committed: they are the evidence a phase is done.
 
 Dev-tier scripts are the exception (ADR 0063): a script with the word `dev` in its name after
-the test number (the dev tier's, deleted with it by ADR 0088) is never selected by
+the test number (the dev tier's, deleted with it by ADR 0089) is never selected by
 `verify/run.sh` or `make verify`; none is left. `verify/run.sh --list` prints the
 selection without running anything.
 

@@ -7,9 +7,9 @@ run from changing production, and these tests hold both:
 2. Every variable the dev overlay sets is read with `| default(<what production has always done>)`, and the
    production overlay sets none of them, so production's behaviour cannot drift because the dev stack exists.
 
-The dev stack is retired (ADR 0088, 2026-11-30) and its recipe dormant until the owner's disk decision. The overlay and
-its `| default(...)` reads still sit in the task files production's replay runs, so these tests keep holding them until
-the release PR removes both; tests/test_dev_stack_retired.py holds the retired state itself.
+The dev stack is retired and its VMs deleted (ADR 0089, 2026-12-01); its recipe is dormant. The overlay and its
+`| default(...)` reads still sit in the task files production's replay runs, so these tests keep holding them until a
+later PR removes both; tests/test_dev_stack_retired.py holds the retired state itself.
 
 They run in CI with no lab access.
 """
@@ -430,16 +430,12 @@ def test_the_dev_vm_routes_the_clab_prefix_without_netplan_apply() -> None:
     assert "netplan apply" not in code_of(PLAYS / "itential-host.yml"), "applying would bounce the VM's only interface"
 
 
-def test_netbox_registers_the_dev_vm_and_clab_only() -> None:
+def test_netbox_no_longer_registers_the_dev_vms() -> None:
+    """Both were deleted on 2026-12-01 (ADR 0089): not listed, so the play's prune deletes their NetBox records."""
     play = yaml.safe_load((PLAYS / "netbox-vms.yml").read_text())[0]
     vms = {v["name"]: v for v in play["vars"]["vms"]}
-    assert vms["itential-dev"] == {"name": "itential-dev", "vcpus": 8, "memory": 24576, "disk": 160,
-                                   "role": "itential-host", "ips": ["10.100.0.65"], "tags": ["phase-5"],
-                                   "status": "decommissioning"}  # retired, ADR 0088
-    assert vms["clab"] == {"name": "clab", "vcpus": 8, "memory": 20480, "disk": 60,
-                           "role": "clab-host", "ips": ["10.100.0.224"], "tags": ["phase-12"],
-                           "status": "decommissioning"}
-    vm = ITENTIAL["vm"]
+    assert "itential-dev" not in vms and "clab" not in vms
+    vm = ITENTIAL["vm"]  # the deleted VM's shape, kept for the dormant overlay
     assert (vm["cores"], vm["memory_mb"], vm["disk_gb"], vm["ip"]) == (8, 24576, 160, "10.100.0.65")
     assert "itential" not in vms and "mcp" not in vms, "production's service names are not VMs"
     names = [t["name"] for t in play["tasks"]]
@@ -481,9 +477,8 @@ def test_the_sandbox_is_excluded_from_monitoring_by_exactly_its_netbox_roles() -
     NetBox role. The roles must be exactly the ones netbox-vms.yml gives itential-dev and clab - a renamed role would
     otherwise put a stopped sandbox back under the host play and turn production's S7.1 red (Zabbix, until ADR 0071;
     now the syslog and no-agent check)."""
-    play = yaml.safe_load((PLAYS / "netbox-vms.yml").read_text())[0]
-    roles = {v["name"]: v["role"] for v in play["vars"]["vms"]}
-    assert set(OBS_SYSLOG["excluded_vm_roles"]) == {roles["itential-dev"], roles["clab"]}
+    # the roles netbox-vms.yml gave itential-dev and clab until ADR 0089 deleted both: the exclusion is dormant with them
+    assert set(OBS_SYSLOG["excluded_vm_roles"]) == {"itential-host", "clab-host"}
     ha2_roles = {"ha2-" + v["role"] for v in yaml.safe_load((ROOT / "itential" / "ha2" / "versions.yaml").read_text())["vms"]}
     assert not ha2_roles & set(OBS_SYSLOG["excluded_vm_roles"]), "no production VM role may ever be excluded"
 
@@ -505,16 +500,6 @@ def test_the_agent_play_skips_the_sandbox_groups() -> None:
     hosts = yaml.safe_load((PLAYS / "observability-hosts.yml").read_text())[0]["hosts"]
     for role in OBS_SYSLOG["excluded_vm_roles"]:
         assert f":!{role}" in hosts, f"observability-hosts.yml would manage the unmonitored {role}"
-
-
-def test_tofu_names_the_vm_from_the_variable() -> None:
-    tf = (ROOT / "tofu" / "itential" / "itential.tf").read_text()
-    assert 'resource "proxmox_virtual_environment_vm" "itential"' in tf, "the state address must not change"
-    assert "name        = var.vm.name" in tf
-    assert 'tags        = ["phase-5", "itential-dev"]' in tf
-    assert "ADR 0063" in tf
-    variables = (ROOT / "tofu" / "itential" / "variables.tf").read_text()
-    assert f'name      = "{ITENTIAL["vm"]["name"]}"' in variables and ITENTIAL["vm"]["name"] == "itential-dev"
 
 
 def test_verify_05_can_target_the_dev_stack_by_name() -> None:
@@ -569,7 +554,7 @@ def test_make_dev_targets_run_every_platform_play_with_the_overlay_and_the_read_
 
 def test_make_dev_targets_never_run_the_production_verify_suite() -> None:
     """verify/run.sh targets production and its S4.4 writes NetBox and EVE-NG devices; the dev tier verified with
-    verify-dev (deleted with the dev stack, ADR 0088), never with make verify."""
+    verify-dev (deleted with the dev stack, ADR 0089), never with make verify."""
     for target in ("phase-itential", "phase-flowai", "clab-dev", "netbox-token-dev"):
         for ln in _make_recipe(target):
             assert "verify/run.sh" not in ln, f"{target} runs the production verify suite"
@@ -588,12 +573,12 @@ def _run_sh_selection(tmp_path: Path, names: list[str]) -> list[str]:
 
 
 def test_run_sh_never_selects_the_dev_tier(tmp_path: Path) -> None:
-    """ADR 0063: make verify must not go red because the sandbox is torn down, so run.sh skips the dev scripts. ADR 0088
+    """ADR 0063: make verify must not go red because the sandbox is torn down, so run.sh skips the dev scripts. ADR 0089
     deleted the dev tier's scripts; the rule stays, so stand-ins prove it still excludes them and nothing else."""
     real = sorted(p.name for p in (ROOT / "verify").glob("test-*.sh"))
     dev_tier = ["test-05b-dev-copilot.sh", "test-12a-clab-dev.sh"]  # the shapes the dev tier used
     extra = ["test-99-device.sh", "test-98x-devices-dev.sh", "test-97-dev-probe.sh"]
-    assert not set(dev_tier) & set(real), "a dev-tier verify is back in verify/ (ADR 0088)"
+    assert not set(dev_tier) & set(real), "a dev-tier verify is back in verify/ (ADR 0089)"
     selected = _run_sh_selection(tmp_path, real + dev_tier + extra)
     assert not set(dev_tier) & set(selected), f"run.sh selects dev scripts: {set(dev_tier) & set(selected)}"
     # every real script is selected: none of production's verifies is a dev script

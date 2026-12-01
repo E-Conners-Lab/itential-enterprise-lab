@@ -1,6 +1,6 @@
 # 0063 — The dev stack returns as `itential-dev` for Copilot, with a Containerlab topology of its own; production stays read-only to Copilot
 
-- **Status:** superseded by 0088 (2026-11-30: the dev stack is retired, production is the only Platform); was accepted (owner decisions, 2026-09-16), amended 2026-09-16 (the dev switches are vEOS-lab, see the amendment at the end)
+- **Status:** superseded by 0089 (2026-11-30: the dev stack is retired, production is the only Platform); was accepted (owner decisions, 2026-09-16), amended 2026-09-16 (the dev switches are vEOS-lab, see the amendment at the end)
 - **Date:** 2026-09-16
 - **Amends:** ADR 0053 (its Retirement section: VM 205 comes back, under new names), ADR 0035 (the placement: the VM is `itential-dev`, `mcp.lab.internal` is not its alias), ADR 0014/0033 (the cEOS version is exactly 4.33.1.1F), `docs/resource-budget.md` ceilings (RAM 280 -> 296 GB, disk 1.4 -> 1.5 TB)
 - **Related:** ADR 0003 (the supernet and the second-OOB reservation), ADR 0030 (symmetric return path), ADR 0055 (the replay and its overlay), ADR 0060 (the Mac serves local inference), PID S4, S10, S11.8, S12 (amendment 1.30)

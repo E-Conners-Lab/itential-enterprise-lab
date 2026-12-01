@@ -226,7 +226,7 @@ def test_a_sweep_that_fails_on_the_gateway_fails(router) -> None:
 
 
 def test_the_twin_without_a_deployment_needs_no_key_line(router, monkeypatch) -> None:
-    # clab-rtr1 left versions.yaml with the dev stack (ADR 0088); its entry stays the fixture for a target with no
+    # clab-rtr1 left versions.yaml with the dev stack (ADR 0089); its entry stays the fixture for a target with no
     # deployment of its own
     twin = yaml.safe_load((ROOT / "tests" / "fixtures" / "clab-rtr1.yaml").read_text())["aws_vpn_target"]
     monkeypatch.setattr(ac.vc, "_open_targets", lambda: {"clab-rtr1": twin})
@@ -299,7 +299,7 @@ def test_the_script_runs_on_production_and_make_verify_selects_it(tmp_path) -> N
     listed = subprocess.run(["bash", str(tmp_path / "run.sh"), "--list"], capture_output=True, text=True, timeout=30,
                             check=True)
     assert SCRIPT.name in listed.stdout  # opt-in inside: without AWS_VPN=1 it skips, so make verify stays green
-    assert "\nverify-dev:" not in (ROOT / "Makefile").read_text()  # retired with the dev tier (ADR 0088)
+    assert "\nverify-dev:" not in (ROOT / "Makefile").read_text()  # retired with the dev tier (ADR 0089)
     assert not (ROOT / "verify" / "test-13a-aws-vpn-dev.sh").exists()
     text = SCRIPT.read_text()
     assert "export AWS_VPN_TIER=prod VAULT_TIER=prod" in text and "d['vault']['prod']['url']" in text

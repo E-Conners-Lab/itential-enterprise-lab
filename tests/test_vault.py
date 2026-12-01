@@ -225,7 +225,7 @@ def test_the_netbox_adapter_stores_an_empty_password_so_the_ui_shows_no_default(
     assert netbox["properties"]["authentication"]["password"] == ""
 
 
-# --- verify/vaultcheck.py (the dev tier's exit test, verify/test-09a-vault-dev.sh, went with the dev stack: ADR 0088) -----
+# --- verify/vaultcheck.py (the dev tier's exit test, verify/test-09a-vault-dev.sh, went with the dev stack: ADR 0089) -----
 VAULTCHECK = ROOT / "verify" / "vaultcheck.py"
 
 
@@ -281,7 +281,7 @@ def test_dev_approles_are_bound_to_the_pinned_vault_network_gateway() -> None:
 def test_the_c8000v_vendor_admin_is_removed_before_it_is_replaced() -> None:
     """IOS-XE refuses a `secret` for a user that already has a `password`: the vendor admin/admin (plain text) survived
     the template on both dev routers until 2026-09-23. The template removes it first; S10.7 proved the refusal until
-    ADR 0088 retired the dev topology and its verify."""
+    ADR 0089 retired the dev topology and its verify."""
     lines = (ROOT / "clab" / "configs" / "c8000v.cfg.j2").read_text().splitlines()
     assert lines.index("no username admin") + 1 == lines.index("username admin privilege 15 secret 0 {{ clab_password }}")
     assert "admin`/`admin` login is refused on every node" in (ROOT / "docs" / "PID.md").read_text()

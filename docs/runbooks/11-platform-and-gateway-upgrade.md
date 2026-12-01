@@ -1,7 +1,7 @@
 # 11 — Upgrading the Platform and the Gateway
 
 Move a running lab from one Itential Platform and Gateway release to the next on production, the only Platform
-since ADR 0088 (dev went first until then), with a rollback that is real. This chapter is the procedure that took Platform 6.5.2 to 6.6.0 and Gateway
+since ADR 0089 (dev went first until then), with a rollback that is real. This chapter is the procedure that took Platform 6.5.2 to 6.6.0 and Gateway
 5.5.2 to 5.5.3 on 2026-10-10 ([ADR 0078](../adr/0078-platform-6-6-0-and-gateway-5-5-3.md)), then Platform 6.6.0
 to 6.6.1 on 2026-10-29 (the ADR's amendment), written so the next bump is the same steps with different numbers.
 
@@ -16,7 +16,7 @@ ones chapters 05 and 08 built; an upgrade is a pin change pushed through them in
 
 - Chapter 08 green: the production environment is up, the nightly MongoDB dump runs on the backup member, and
   `make prod-snapshot MODE=save` works from your workstation.
-- No dev tier: ADR 0088 retired it (2026-11-30). The irreversible parts are proved on production, behind the
+- No dev tier: ADR 0089 retired it (2026-11-30). The irreversible parts are proved on production, behind the
   snapshot compare and the rollback. Step 3 stays as the record of how 6.6.0 and 6.6.1 went.
 - A session on Itential's registry: `aws sso login --profile ${ECR_PROFILE}`. The token lasts about twelve
   hours, so log in at the start, not when the pull is due.
@@ -89,20 +89,20 @@ nothing is deployed; confirm they error the same way on `main`).
 
 ```
 images/fetch.sh itential            # pull both images, compare digests with versions.yaml, tarballs to the hypervisor
-images/fetch.sh itential-load       # the dev VM: retired (ADR 0088), skip
+images/fetch.sh itential-load       # the dev VM: retired (ADR 0089), skip
 images/fetch.sh itential-load-ha2   # the production nodes, each only the image its role runs
 ```
 
 Loading adds an image; nothing restarts. The old tarballs stay on the staging volume as the rollback copy.
 
-### 3. Dev first (retired: skip, ADR 0088)
+### 3. Dev first (retired: skip, ADR 0089)
 
-The dev targets refuse since ADR 0088. What ran here for 6.6.0 and 6.6.1:
+The dev targets refuse since ADR 0089. What ran here for 6.6.0 and 6.6.1:
 
 ```
 ssh ubuntu@<dev vm> 'sudo rm -rf /opt/itential/volumes/platform/adapters/adapter-*/node_modules'
 make phase-flowai                   # itential.yml -> platform.yml -> flowai.yml
-make verify-dev                     # deleted by ADR 0088
+make verify-dev                     # deleted by ADR 0089
 ```
 
 `ansible/playbooks/itential.yml` rewrites the stack's `.env` with the new image names, recreates the

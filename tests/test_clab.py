@@ -3,9 +3,9 @@ plays, templates and images/fetch.sh read. These tests hold it to the tofu modul
 docs/resource-budget.md and docs/image-manifest.md, prove the templates render from it without a literal secret,
 and keep the clab devices out of NetBox and off the EVE-NG lab's names.
 
-Retired with the dev stack (ADR 0088, 2026-11-30): the topology is dormant until the owner's disk decision, and these
-tests hold the dormant recipe until the release PR removes it. Its live verify, verify/test-12a-clab-dev.sh, and the
-tests that read it were deleted; tests/test_dev_stack_retired.py holds the retired state.
+Retired with the dev stack (ADR 0089): VM 230 and tofu/clab were deleted on 2026-12-01 and the addresses released, so
+the tests that held the oracle to the tofu module, ipam.yaml, the budget and the live verify went with them. These
+tests hold the dormant recipe until a later PR removes it; tests/test_dev_stack_retired.py holds the retired state.
 They run in CI with no lab access."""
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ VEOS_TEMPLATE = "configs/veos.cfg.j2"
 # one startup-config template per containerlab kind (clab-dev.yml config_template holds the same map)
 CONFIG_TEMPLATES = {"cisco_c8000v": C8000V_TEMPLATE, "arista_veos": VEOS_TEMPLATE}
 ACCESS_TEMPLATE = "docker-user.sh.j2"
-TOFU = ROOT / "tofu" / "clab"
 IPAM = ROOT / "topology" / "ipam.yaml"
 ENTERPRISE = ROOT / "topology" / "enterprise.yaml"
 BUDGET = ROOT / "docs" / "resource-budget.md"
@@ -154,39 +153,6 @@ def test_the_veos_vmdk_name_carries_the_version_vrnetlab_parses(oracle: dict) ->
 
 
 # --- the oracle against the other records ------------------------------------------------------------------
-
-
-def test_tofu_module_matches_the_oracle(oracle: dict) -> None:
-    variables = (TOFU / "variables.tf").read_text()
-    default = re.search(r'variable "vm" \{.*?default = \{(.*?)\n  \}', variables, re.S)
-    assert default, "tofu/clab/variables.tf has no vm default"
-    tf = dict(re.findall(r"(\w+)\s*=\s*\"?([^\"\n]+)\"?", default.group(1)))
-    vm = oracle["vm"]
-    assert tf == {k: str(v) for k, v in vm.items()}, f"tofu {tf} != oracle {vm}"
-    main = (TOFU / "clab.tf").read_text()
-    assert re.search(r'cpu \{\s*type\s*=\s*"host"', main), "nested KVM needs cpu type host"
-    assert "name        = var.vm.name" in main
-    assert 'tags        = ["phase-12", "clab"]' in main
-    assert '"${var.vm.ip}/24"' in main
-
-
-def test_vm_matches_ipam_and_the_budget(oracle: dict) -> None:
-    vm = oracle["vm"]
-    ipam = yaml.safe_load(IPAM.read_text())
-    rows = [a for a in ipam["addresses"] if a["address"] == vm["ip"]]
-    assert len(rows) == 1 and rows[0]["hostname"] == vm["name"], rows
-    budget = re.search(r"^\| `clab` \| \d+ \| [^|]+ \| (\d+) \| (\d+) \| (\d+) \|", BUDGET.read_text(), re.M)
-    assert budget, "docs/resource-budget.md has no clab row"
-    assert tuple(int(x) for x in budget.groups()) == (vm["cores"], vm["memory_mb"] // 1024, vm["disk_gb"])
-
-
-def test_prefixes_match_ipam(oracle: dict) -> None:
-    prefixes = {p["prefix"]: p for p in yaml.safe_load(IPAM.read_text())["prefixes"]}
-    by_role = {p["role"]: p["prefix"] for p in prefixes.values()}
-    if "clab-management" not in by_role:
-        pytest.skip("topology/ipam.yaml has no clab-management prefix yet (edited by the records change)")
-    assert by_role["clab-management"] == oracle["mgmt"]["prefix"]
-    assert oracle["inband_prefix"] in prefixes, f"{oracle['inband_prefix']} is not in topology/ipam.yaml"
 
 
 def test_containerlab_version_equals_the_manifest(oracle: dict) -> None:
@@ -383,7 +349,7 @@ def test_no_node_keeps_the_vendor_default_admin_password(env: jinja2.Environment
     # nothing the lab runs logs in to a node as admin: the plays and the verify use the automation account. The one
     # exception is S10.7's live probe, which tries the vendor default and passes ONLY when it is refused (PID 1.34): this
     # test renders the template, and the template was right while both routers kept admin/admin (ADR 0065).
-    # (verify/test-12a-clab-dev.sh, with S10.7's refusal probe, went with the dev stack: ADR 0088)
+    # (verify/test-12a-clab-dev.sh, with S10.7's refusal probe, went with the dev stack: ADR 0089)
     for path in (PLAYBOOKS / "clab-dev.yml", PLAYBOOKS / "clab-host.yml", ROOT / "verify" / "devcmd.py"):
         text = path.read_text()
         assert not re.search(r"username[=:]\s*['\"]?admin\b|-u admin\b|admin@clab|\badmin/admin\b", text), path.name
@@ -448,21 +414,6 @@ def test_plays_read_the_oracle(oracle: dict) -> None:
     for task in deploy["tasks"]:
         if "clab_password" in str(task):
             assert task.get("no_log") is True, f"{task['name']} handles the password without no_log"
-
-
-def test_oob_gw_routes_task_never_applies_netplan() -> None:
-    play = yaml.safe_load((PLAYBOOKS / "oob-gw.yml").read_text())[0]
-    routes = [t for t in play["tasks"] if "routes" in (t.get("tags") or [])]
-    assert len(routes) == 1, "oob-gw.yml needs exactly one routes-tagged task"
-    text = yaml.safe_dump(routes[0])
-    assert "clab/versions.yaml" in text
-    assert "ip route replace" in text
-    assert "61-lab-routes.yaml" in text
-    assert "netplan apply" not in text
-    assert "register: return_path" not in text and "return_path" not in text
-    # the only apply in the play still fires on the return-path file alone
-    applies = [t for t in play["tasks"] if "netplan apply" in yaml.safe_dump(t)]
-    assert len(applies) == 1 and applies[0]["when"] == "return_path is changed"
 
 
 def test_no_netbox_play_registers_clab_devices(oracle: dict) -> None:

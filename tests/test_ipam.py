@@ -72,8 +72,7 @@ def test_prefixes_inside_supernet_and_not_forbidden(ipam: dict) -> None:
         assert net.subnet_of(SUPERNET), f"{net} is outside {SUPERNET}"
         for bad in FORBIDDEN:
             assert not net.overlaps(bad), f"{net} overlaps forbidden {bad}"
-        # deprecated: retired and held, not released (ADR 0088: the dev stack's prefixes while its disks remain)
-        assert row["status"] in ("container", "active", "reserved", "deprecated")
+        assert row["status"] in ("container", "active", "reserved")
 
 
 def test_oob_prefix_present(ipam: dict) -> None:
@@ -81,27 +80,23 @@ def test_oob_prefix_present(ipam: dict) -> None:
     assert OOB in nets and SUPERNET in nets
 
 
-def test_clab_prefixes(ipam: dict) -> None:
-    """ADR 0063: the Containerlab dev topology has a routed management /24 and a host-internal in-band /24.
-    Neither may be 10.100.1.0/24, which ADR 0003 keeps for a second OOB VLAN, and neither may overlap the OOB
-    /24 or each other - an overlap would make the static route on oob-gw swallow live lab addresses.
-    ADR 0088 retired the topology: both are held as `deprecated` (oob-gw still routes the mgmt /24 to the stopped
-    clab) until the owner deletes its disk; the same non-overlap rules hold while they are held."""
-    by_role = {r["role"]: r for r in ipam["prefixes"]}
-    assert "clab-management" in by_role and "clab-inband" in by_role, "the clab prefixes are missing (ADR 0063)"
-    mgmt = ipaddress.ip_network(by_role["clab-management"]["prefix"])
-    inband = ipaddress.ip_network(by_role["clab-inband"]["prefix"])
-    assert mgmt == ipaddress.ip_network("10.100.2.0/24") and inband == ipaddress.ip_network("10.100.3.0/24")
-    assert by_role["clab-management"]["status"] == by_role["clab-inband"]["status"] == "deprecated", \
-        "retired with the dev stack and held, not released (ADR 0088)"
+def test_released_prefixes(ipam: dict) -> None:
+    """ADR 0063 gave the Containerlab dev topology a routed management /24 and a host-internal in-band /24; ADR 0089
+    released both when VM 230 was deleted (2026-12-01). A released prefix is out of `prefixes`, holds no address, and
+    is listed by name so netbox-seed.yml deletes it and oob-gw.yml drops any route to it. 10.100.1.0/24 is never in the
+    list: ADR 0003 keeps it for a second OOB VLAN."""
+    released = {r["prefix"]: r for r in ipam.get("released_prefixes", [])}
+    assert set(released) == {"10.100.2.0/24", "10.100.3.0/24"}
+    assert {r["was"] for r in released.values()} == {"clab-management", "clab-inband"}
+    assert all(r["adr"] == "0089" and r["released"] == "2026-12-01" for r in released.values())
+    live = {r["prefix"] for r in ipam["prefixes"]}
+    assert not set(released) & live, "a released prefix is still in prefixes"
     second_oob = ipaddress.ip_network("10.100.1.0/24")
-    for net in (mgmt, inband):
-        assert net.subnet_of(SUPERNET), f"{net} is outside {SUPERNET}"
-        assert not net.overlaps(OOB), f"{net} overlaps the OOB /24"
-        assert not net.overlaps(second_oob), f"{net} takes the second-OOB reservation of ADR 0003"
-    assert not mgmt.overlaps(inband), "the clab mgmt and in-band prefixes overlap"
-    clab = next(r for r in _addr_rows(ipam) if r["hostname"] == "clab")
-    assert clab["address"] == "10.100.0.224", "the mgmt prefix is routed via clab at .224"
+    for prefix in released:
+        net = ipaddress.ip_network(prefix)
+        assert net.subnet_of(SUPERNET) and not net.overlaps(OOB) and net != second_oob
+        holders = [r["hostname"] for r in _addr_rows(ipam) if ipaddress.ip_address(r["address"]) in net]
+        assert not holders, f"{prefix} is released but {holders} sit in it"
 
 
 def test_every_name_and_alias_is_unique_across_the_plan(ipam: dict) -> None:

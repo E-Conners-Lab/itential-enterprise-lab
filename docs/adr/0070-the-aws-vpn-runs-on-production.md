@@ -1,6 +1,6 @@
 # 0070 — The AWS VPN runs on production; the dev tier gives up its AWS access, and AWS work goes straight to production
 
-- **Status:** accepted (owner, 2026-10-04); decision 7's last sentence amended by 0088 (2026-11-30: no dev-first for any work)
+- **Status:** accepted (owner, 2026-10-04); decision 7's last sentence amended by 0089 (2026-11-30: no dev-first for any work)
 - **Date:** 2026-10-04
 - **Amends:** PID S13 (placement, R8 pulled forward), ADR 0068 (which Platform owns the single AWS state), ADR 0063
   (dev first, for AWS work)

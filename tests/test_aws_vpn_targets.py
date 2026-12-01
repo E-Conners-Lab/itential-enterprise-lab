@@ -22,7 +22,7 @@ V = yaml.safe_load((ROOT / "itential" / "versions.yaml").read_text())
 CLAB = yaml.safe_load((ROOT / "clab" / "versions.yaml").read_text())
 TOPO = yaml.safe_load((ROOT / "topology" / "enterprise.yaml").read_text())
 TARGETS = V["aws_vpn"]["targets"]
-# clab-rtr1 left versions.yaml with the dev stack (ADR 0088); its entry stays the fixture for a target with no AWS
+# clab-rtr1 left versions.yaml with the dev stack (ADR 0089); its entry stays the fixture for a target with no AWS
 # deployment of its own, still held to the (dormant) clab oracle
 TWIN = yaml.safe_load((ROOT / "tests" / "fixtures" / "clab-rtr1.yaml").read_text())["aws_vpn_target"]
 DEV_SERVICES = {s["name"]: s for s in V["terraform_run"]["edge_services"]}
@@ -94,7 +94,7 @@ def test_clab_rtr1_is_the_twins_router_as_the_clab_oracle_has_it() -> None:
     twin, entry = CLAB["aws_twin"], TWIN
     t, out = entry["target"], entry["outputs"]
     rtr1 = next(n for n in CLAB["nodes"] if n["name"] == "clab-rtr1")
-    # closed with the dev tier's AWS access (ADR 0070, 2026-10-04), retired with the dev stack (ADR 0088)
+    # closed with the dev tier's AWS access (ADR 0070, 2026-10-04), retired with the dev stack (ADR 0089)
     assert "clab-rtr1" not in TARGETS
     assert twin["router"] == "clab-rtr1" and entry["window"] == "closed" and entry["monitor"] == "none"
     assert t["tunnel_source"] == twin["front_door"]["ifname"] and t["front_door_ip"] == twin["front_door"]["ip"].split("/")[0]
@@ -377,7 +377,7 @@ def test_s13_2d_runs_only_on_the_aws_vpn_tier_and_is_wired_into_its_verify(lab_e
     other = "dev" if V["aws_vpn"]["tier"] == "prod" else "prod"
     monkeypatch.setenv("VAULT_TIER", other)
     assert vc.c_lab_edge() is False
-    own = ROOT / "verify" / "test-09a-vault.sh"  # production's: the dev tier's test-09a-vault-dev.sh went with ADR 0088
+    own = ROOT / "verify" / "test-09a-vault.sh"  # production's: the dev tier's test-09a-vault-dev.sh went with ADR 0089
     assert V["aws_vpn"]["tier"] == "prod" and not (ROOT / "verify" / "test-09a-vault-dev.sh").exists()
     assert '"S13.2d ' in own.read_text() and '" vc lab-edge' in own.read_text()
 

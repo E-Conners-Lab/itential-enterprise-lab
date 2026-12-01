@@ -24,7 +24,7 @@ NAME = VERSIONS["workflows"]["config_push_revert"]
 WF = json.loads((ROOT / "itential" / "workflows" / "push-configuration-with-revert-timer.json").read_text())
 TARGETS = VERSIONS["revert_push"]["targets"]
 SERVICE = next(s for s in VERSIONS["terraform_run"]["edge_services"] if s["name"] == "config-push-revert")
-# dc1-wan01: clab-rtr1, the step-10 proof router, left revert_push.targets with the dev stack (ADR 0088)
+# dc1-wan01: clab-rtr1, the step-10 proof router, left revert_push.targets with the dev stack (ADR 0089)
 INPUTS = {
     "device": "dc1-wan01",
     "config": "ip access-list standard REVERT-PROBE\n remark probe\n\n",
@@ -157,7 +157,7 @@ def test_the_service_binds_exactly_its_routers_passwords() -> None:
     want = {f"LAB_EDGE_PASSWORD_{n.upper().replace('-', '_')}": t["password_alias"] for n, t in TARGETS.items()}
     assert {s["target"]: s["name"] for s in SERVICE["secrets"]} == want
     # dc1-wan01 logs in as the window's time-boxed account, the same account Hand Off uses (aws_vpn.targets); clab-rtr1
-    # and its device-account password left with the dev stack (ADR 0088)
+    # and its device-account password left with the dev stack (ADR 0089)
     assert "clab-rtr1" not in TARGETS
     assert TARGETS["dc1-wan01"]["username"] == VERSIONS["aws_vpn"]["targets"]["dc1-wan01"]["username"]
     assert TARGETS["dc1-wan01"]["mgmt_host"] == VERSIONS["aws_vpn"]["targets"]["dc1-wan01"]["target"]["mgmt_host"]

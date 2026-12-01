@@ -1,9 +1,9 @@
 # 09 — The Copilot dev stack and its Containerlab topology
 
-> **Retired 2026-11-30 ([ADR 0088](../adr/0088-the-dev-stack-is-retired-and-production-is-the-only-platform.md)).**
-> Production is the only Platform. `itential-dev` and `clab` are stopped, not deleted, and every dev Make target
-> refuses; the dev verifies and their target, verify-dev, were deleted. This chapter stays as the record of how the sandbox
-> was built and what it taught, until the owner's disk decision and the PR that removes the recipe.
+> **Retired 2026-11-30 ([ADR 0089](../adr/0089-the-dev-stack-is-retired-and-production-is-the-only-platform.md)).**
+> Production is the only Platform. `itential-dev` and `clab` were deleted on 2026-12-01 with their tofu modules, every
+> dev Make target refuses, and the dev verifies and their target, verify-dev, were deleted. This chapter stays as the
+> record of how the sandbox was built and what it taught, until the PR that removes the rest of the recipe.
 
 A sandbox for building Itential automation with an AI assistant (GitHub Copilot in VS Code with the Itential
 builder skills), kept apart from production by design. Two VMs:
@@ -85,7 +85,7 @@ its two prerequisites. The full order:
 | 12 | `images/fetch.sh itential`, `images/fetch.sh itential-load` | The Platform, Gateway and MCP images |
 | 13 | `ansible/playbooks/itential.yml` with the dev overlay | The stack, LDAP, the gateway cluster, the inventory of the four clab nodes, and **svc-copilot** in the `copilot-builders` group |
 | 14 | `itential.yml`, `ansible/playbooks/platform.yml`, `ansible/playbooks/flowai.yml` with the dev overlay | Workflows, Golden Config, MOP, LCM, the `ollama-mac` model profile and the `-local` agents |
-| 15 | `verify-dev` (deleted by ADR 0088) | The full clab verify and the dev Copilot verify |
+| 15 | `verify-dev` (deleted by ADR 0089) | The full clab verify and the dev Copilot verify |
 
 Every step is idempotent. A re-run skips the clab deploy when nothing changed, so a green re-run takes about
 20 minutes, most of it the Platform plays. The first build's end-to-end time was not measured cleanly (it
@@ -99,7 +99,7 @@ To let the assistant **read and document** production, `make copilot-prod` creat
 the only step in this chapter that writes to production, so run it on its own, then:
 
 ```
-PROD=1 verify/test-05b-dev-copilot.sh     # deleted by ADR 0088: S12.7/S12.8 ran only after its dev half
+PROD=1 verify/test-05b-dev-copilot.sh     # deleted by ADR 0089: S12.7/S12.8 ran only after its dev half
 make prod-snapshot MODE=compare ALLOW=<allowlist>
 ```
 
@@ -124,10 +124,10 @@ S12.8 derives the allowlist from the role oracle; the compare must show only the
 
 ## Verification
 
-Two scripts, both outside `make verify`, so a torn-down sandbox never turned the production suite red. Both were deleted with the dev tier (ADR 0088); the tables record what they proved:
+Two scripts, both outside `make verify`, so a torn-down sandbox never turned the production suite red. Both were deleted with the dev tier (ADR 0089); the tables record what they proved:
 
 ```
-make verify-dev        # deleted by ADR 0088
+make verify-dev        # deleted by ADR 0089
 ```
 
 test-12a-clab-dev.sh, the Containerlab topology:

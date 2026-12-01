@@ -103,7 +103,8 @@ def test_ip_plan_phases_follow_adr_0050() -> None:
     # order of amendment 1.18 (ADR 0050 + 0053): 8 platform-ha2, 9 config/secrets, 10 identity, 11 DDI, 12 clab, 13 firewalls
     assert by_name["keycloak"] == 10 and by_name["tacacs"] == 10
     assert by_name["oxidized"] == 9 and by_name["vault"] == 9 and by_name["gitea"] == 9
-    assert by_name["ddi-fallback"] == 11 and by_name["nios"] == 13 and by_name["panorama"] == 13 and by_name["clab"] == 12
+    assert by_name["ddi-fallback"] == 11 and by_name["nios"] == 13 and by_name["panorama"] == 13
+    assert "clab" not in by_name  # phase 12's host was deleted with the dev stack (ADR 0089); the CI twin needs a new one
     for h in ("iap-lb", "iap-01", "iap-02", "mongo-01", "mongo-02", "mongo-03", "redis-01", "redis-02", "redis-03", "iag-01", "tools-01"):
         assert by_name[h] == 8, h
     assert "dc01" not in by_name and "iag" not in by_name

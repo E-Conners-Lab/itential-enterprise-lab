@@ -4,7 +4,7 @@
 #
 # Dev-tier scripts are not selected (ADR 0063): a script with the word `dev` in its name after the test number
 # (`test-<n>-dev-*.sh` or `test-<n>-*-dev.sh`) belonged to `make verify-dev`, so a torn-down sandbox could never
-# turn this suite red. ADR 0088 retired the dev tier and deleted those scripts; the rule stays so none can return
+# turn this suite red. ADR 0089 retired the dev tier and deleted those scripts; the rule stays so none can return
 # into make verify. `dev` must be a whole word: test-NN-device.sh is still a production test.
 #
 #   verify/run.sh          run the selection

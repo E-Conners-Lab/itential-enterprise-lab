@@ -1,9 +1,10 @@
-"""ADR 0088: the dev stack (`itential-dev`, VM 205, and `clab`, VM 230) is retired; production is the only Platform.
+"""ADR 0089: the dev stack (`itential-dev`, VM 205, and `clab`, VM 230) is retired; production is the only Platform.
 
-Retired, not deleted: both VMs are stopped with onboot=0 and their disks kept until the owner decides. These tests hold
-the repo to that state - nothing builds, verifies, inventories or sends work to the dev stack, and its addresses are
-held (`deprecated`), not released, while the disks still carry them. The dormant recipe (the dev overlay, the dev plays,
-tofu/itential, tofu/clab, clab/) is still held by tests/test_dev_stack.py and tests/test_clab.py until the release PR.
+Both VMs were stopped on 2026-11-30 and deleted on 2026-12-01 with the owner's approval. These tests hold the repo to
+that: nothing builds, verifies, inventories or sends work to the dev stack, its addresses and prefixes are released
+(the seed deletes them from NetBox, oob-gw drops its route), and tofu/itential and tofu/clab are gone, so no plan or
+apply can re-create a VM. The dormant recipe (the dev overlay, the dev plays, clab/) is still held by
+tests/test_dev_stack.py and tests/test_clab.py until a later PR removes it.
 
 They run in CI with no lab access.
 """
@@ -20,6 +21,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 RETIRED = "2026-11-30"
+DELETED = "2026-12-01"
 VERSIONS = yaml.safe_load((ROOT / "itential" / "versions.yaml").read_text())
 CLAB = yaml.safe_load((ROOT / "clab" / "versions.yaml").read_text())
 IPAM = yaml.safe_load((ROOT / "topology" / "ipam.yaml").read_text())
@@ -38,58 +40,77 @@ def _prerequisites(target: str) -> list[str]:
 
 
 def test_the_adr_supersedes_0063() -> None:
-    adr = next((ROOT / "docs" / "adr").glob("0088-*.md")).read_text()
+    adr = next((ROOT / "docs" / "adr").glob("0089-*.md")).read_text()
     assert "**Supersedes:** ADR 0063" in adr
     old = next((ROOT / "docs" / "adr").glob("0063-*.md")).read_text()
     status = next(ln for ln in old.splitlines() if ln.startswith("- **Status:**"))
-    assert "superseded by 0088" in status
+    assert "superseded by 0089" in status
 
 
-def test_both_oracles_say_retired() -> None:
-    assert VERSIONS["dev"]["retired"] == RETIRED
-    assert CLAB["retired"] == RETIRED
+def test_both_oracles_say_retired_and_deleted() -> None:
+    assert VERSIONS["dev"]["retired"] == RETIRED and VERSIONS["dev"]["deleted"] == DELETED
+    assert CLAB["retired"] == RETIRED and CLAB["deleted"] == DELETED
 
 
-def test_the_addresses_are_held_not_released() -> None:
-    """The stopped disks still carry them: released, they could be handed out and collide with a restart. Released
-    only by the PR that follows the owner's disk decision."""
-    rows = {r["hostname"]: r for r in IPAM["addresses"]}
-    for name, address in RETIRED_VMS.items():
-        assert rows[name]["address"] == address
-        assert rows[name]["status"] == "deprecated", f"{name} must be held as deprecated (ADR 0088)"
-    prefixes = {p["prefix"]: p for p in IPAM["prefixes"]}
-    for prefix, role in RETIRED_PREFIXES.items():
-        assert prefixes[prefix]["role"] == role and prefixes[prefix]["status"] == "deprecated"
+def test_the_addresses_and_prefixes_are_released() -> None:
+    """The convention for a released address: the row goes, so netbox-seed.yml deletes the reservation and oob-gw's
+    unbound stops answering for its names. Prefixes are listed in released_prefixes, which the seed deletes."""
+    rows = IPAM["addresses"]
+    assert not {r["address"] for r in rows} & set(RETIRED_VMS.values()), "a deleted VM's address is still allocated"
+    names = {n for r in rows for n in (r["hostname"], *r.get("aliases", []))}
+    assert not names & {"itential-dev", "mcp-dev", "clab"}, "a deleted VM's name still resolves"
+    assert {p["prefix"] for p in IPAM["released_prefixes"]} == set(RETIRED_PREFIXES)
+    assert not {p["prefix"] for p in IPAM["prefixes"]} & set(RETIRED_PREFIXES)
 
 
-def test_deprecated_is_only_the_retired_dev_stack() -> None:
-    """`deprecated` means "retired, held"; nothing else in the plan may carry it by accident."""
-    held = {r["hostname"] for r in IPAM["addresses"] if r["status"] == "deprecated"}
-    assert held == set(RETIRED_VMS)
-    held_prefixes = {p["prefix"] for p in IPAM["prefixes"] if p["status"] == "deprecated"}
-    assert held_prefixes == set(RETIRED_PREFIXES)
+def test_the_seed_deletes_the_released_prefixes() -> None:
+    play = yaml.safe_load((ROOT / "ansible" / "playbooks" / "netbox-seed.yml").read_text())[0]
+    task = next(t for t in play["tasks"] if t["name"] == "Released prefixes deleted")
+    module = task["netbox.netbox.netbox_prefix"]
+    assert module["state"] == "absent" and module["data"] == {"prefix": "{{ item.prefix }}"}
+    assert task["loop"] == "{{ released_prefixes | default([]) }}", "deletes only what ipam.yaml lists by name"
 
 
-def test_netbox_keeps_the_vms_as_decommissioning_and_the_inventory_drops_them() -> None:
+def test_netbox_drops_the_deleted_vms() -> None:
     play = yaml.safe_load((ROOT / "ansible" / "playbooks" / "netbox-vms.yml").read_text())[0]
-    vms = {v["name"]: v for v in play["vars"]["vms"]}
-    for name in RETIRED_VMS:
-        assert vms[name].get("status") == "decommissioning", f"{name} stays in NetBox as decommissioning (ADR 0088)"
-    others = [n for n, v in vms.items() if n not in RETIRED_VMS and "status" in v]
-    assert not others, f"only the retired VMs carry a status: {others}"
+    names = {v["name"] for v in play["vars"]["vms"]}
+    assert not names & set(RETIRED_VMS), "a deleted VM is still registered"
+    assert any(t["name"] == "Retired virtual machines deleted" for t in play["tasks"]), "the prune removes them"
     task = next(t for t in play["tasks"] if t["name"] == "Virtual machines")
-    assert task["netbox.netbox.netbox_virtual_machine"]["data"]["status"] == "{{ item.status | default('active') }}"
-    inventory = yaml.safe_load((ROOT / "ansible" / "inventory" / "netbox.yml").read_text())
-    assert inventory["vm_query_filters"] == [{"status": "active"}], "the inventory must return active VMs only"
+    assert task["netbox.netbox.netbox_virtual_machine"]["data"]["status"] == "active"
 
 
-@pytest.mark.parametrize("module", ["itential/itential.tf", "clab/clab.tf"])
-def test_tofu_declares_the_vms_stopped(module: str) -> None:
-    """As the owner left them: a plan shows no drift and an apply cannot start them again."""
-    tf = (ROOT / "tofu" / module).read_text()
-    assert re.search(r"^\s*on_boot\s*=\s*false\s*$", tf, re.M), f"{module}: on_boot must be false"
-    assert re.search(r"^\s*started\s*=\s*false\s*$", tf, re.M), f"{module}: started must be false"
-    assert len(re.findall(r"^\s*(on_boot|started)\s*=", tf, re.M)) == 2, f"{module}: one on_boot and one started"
+def test_oob_gw_removes_the_route_and_never_applies_netplan() -> None:
+    """The route to the clab mgmt /24 (via the deleted .224) goes: the boot file is removed and each released prefix
+    the kernel still routes is deleted. Never `netplan apply` on the lab's only gateway: the return-path file's apply
+    stays the play's only one."""
+    play = yaml.safe_load((ROOT / "ansible" / "playbooks" / "oob-gw.yml").read_text())[0]
+    routes = [t for t in play["tasks"] if "routes" in (t.get("tags") or [])]
+    assert len(routes) == 1, "oob-gw.yml needs exactly one routes-tagged task"
+    text = yaml.safe_dump(routes[0])
+    assert "clab/versions.yaml" not in text and "ip route replace" not in text
+    block = routes[0]["block"]
+    gone = next(t for t in block if "ansible.builtin.file" in t)["ansible.builtin.file"]
+    assert gone == {"path": "/etc/netplan/61-lab-routes.yaml", "state": "absent"}
+    show = next(t for t in block if "ip route show" in str(t.get("ansible.builtin.command", "")))
+    assert show["loop"] == "{{ released_prefixes }}" and show["changed_when"] is False
+    delete = next(t for t in block if "ip route del" in str(t.get("ansible.builtin.command", "")))
+    assert delete["ansible.builtin.command"] == "ip route del {{ item.item.prefix }}"
+    assert delete["when"] == "item.stdout | trim | length > 0" and delete["changed_when"] is True
+    assert "netplan apply" not in text
+    applies = [t for t in play["tasks"] if "netplan apply" in yaml.safe_dump(t)]
+    assert len(applies) == 1 and applies[0]["when"] == "return_path is changed"
+
+
+def test_no_tofu_module_can_recreate_a_deleted_vm() -> None:
+    """Their state lived on the workstation (ADR 0029); with the VMs gone a plan there wanted to re-create them."""
+    for module in ("itential", "clab"):
+        assert not (ROOT / "tofu" / module).exists(), f"tofu/{module} must go with its VM"
+        assert f"tofu/{module}" not in "\n".join(
+            ln for ln in MAKEFILE.splitlines() if ln.startswith("\t") and not ln.lstrip("\t@").startswith("#")
+        ), f"a Makefile recipe still runs tofu in tofu/{module}"
+    for target in ("plan-itential", "plan-clab"):
+        assert not re.search(rf"^{target}:", MAKEFILE, re.M)
 
 
 def test_make_up_no_longer_builds_the_dev_stack() -> None:
@@ -112,7 +133,7 @@ def test_every_dev_target_refuses_before_it_does_anything(target: str) -> None:
 
 def test_dev_retired_fails_loud_and_names_the_adr() -> None:
     recipe = re.search(r"^dev-retired:\n((?:\t[^\n]*\n)+)", MAKEFILE, re.M).group(1)
-    assert "ADR 0088" in recipe and recipe.rstrip().endswith("exit 1")
+    assert "ADR 0089" in recipe and recipe.rstrip().endswith("exit 1")
 
 
 def test_no_dev_verify_is_left() -> None:

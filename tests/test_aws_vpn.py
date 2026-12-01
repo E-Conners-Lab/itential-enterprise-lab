@@ -105,7 +105,7 @@ def test_the_config_play_keeps_the_writers_credentials_in_vault_and_proves_p6_on
 
 
 def test_the_aws_vpn_tiers_vault_verify_checks_the_psk_path() -> None:
-    # production is the only tier since ADR 0088, which deleted the dev tier's test-09a-vault-dev.sh
+    # production is the only tier since ADR 0089, which deleted the dev tier's test-09a-vault-dev.sh
     assert VERSIONS["aws_vpn"]["tier"] == "prod"
     assert '" vc aws-psk' in (ROOT / "verify" / "test-09a-vault.sh").read_text()
     assert not (ROOT / "verify" / "test-09a-vault-dev.sh").exists()

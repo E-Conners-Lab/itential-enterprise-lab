@@ -7,7 +7,7 @@ production play, the NetBox token play and verify/prod-snapshot.py are held to t
 rules the owner set: passwords on stdin only and never logged, group writes only to copilot-* groups, a snapshot
 that can only GET (plus the login POST), and a NetBox token that cannot write. No lab access.
 
-ADR 0088 retired the dev stack and deleted verify/test-05b-dev-copilot.sh with the tests that read it; S12.7 (svc-copilot's
+ADR 0089 retired the dev stack and deleted verify/test-05b-dev-copilot.sh with the tests that read it; S12.7 (svc-copilot's
 boundary on production) ran only inside it, so it has no live verify until a production-only one is written."""
 
 from __future__ import annotations
