@@ -23,7 +23,7 @@ BUDGET = ROOT / "docs" / "resource-budget.md"
 REFERENCE = ROOT / "topology" / "generated" / "skills-lab" / "configs"
 PLAY = ROOT / "ansible" / "playbooks" / "skills-lab-devices.yml"
 MAKEFILE = ROOT / "Makefile"
-EVE_RAM_CEILING_MB = 115 * 1024
+EVE_RAM_SHARE_MB = 115 * 1024  # this repository's share of the 155 GB EVE-NG ceiling (ADR 0094)
 EVE_HOST_MB = 6 * 1024
 PLACEHOLDER = "__AUTOMATION_PASSWORD__"
 
@@ -124,7 +124,7 @@ def test_the_loan_needs_the_firewalls_off_and_fits_the_ceiling(
     )
     loan = sum(n["ram"] for n in scratch["nodes"].values())
     total = running + loan + EVE_HOST_MB
-    assert total <= EVE_RAM_CEILING_MB, f"{total / 1024:.0f} GB > 115 GB"
+    assert total <= EVE_RAM_SHARE_MB, f"{total / 1024:.0f} GB > this repository's 115 GB share"
     firewalls = sum(
         n["ram"] for n in enterprise["nodes"].values() if n["role"] == "firewall"
     )

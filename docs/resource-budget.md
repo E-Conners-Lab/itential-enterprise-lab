@@ -12,7 +12,7 @@ sizing change.
 | vCPU | 72 threads (2x Xeon Gold 6154) | **108 vCPU allocated** | 1.5:1 oversubscription (kickoff) |
 | RAM | 314 GB usable | **300 GB allocated** | leaves ~14 GB for the Proxmox host, ZFS-free page cache and KSM churn; raised from 280 GB by the owner when the dev stack returned (ADR 0063), and to 300 GB for 4 GB vEOS on `clab` (2026-09-17) |
 | Disk | `local-lvm` thin pool 1.6 TB, `pve-root` 96 GB | **thin allocation <= 1.5 TB; alert at 80 % *data* usage** | thin-provisioned, so allocation may exceed usage; usage is what pauses VMs. Raised from 1.4 TB by ADR 0063: the usage alert is the real guard, the allocation ceiling is bookkeeping |
-| EVE-NG internal | 24 vCPU / 128 GB given to VM 300 | nodes sized so that summed RAM <= 115 GB | EVE-NG oversubscribes CPU freely; RAM is the real limit (KSM helps but is not counted) |
+| EVE-NG internal | 24 vCPU / 168 GB given to VM 300 | nodes sized so that summed RAM <= 155 GB: 115 GB for this repository's labs, 40 GB for design-lab (section 3b) | EVE-NG oversubscribes CPU freely; RAM is the real limit (KSM helps but is not counted). 128 GB / 115 GB until ADR 0094 |
 
 Already allocated before this project (discovery §1): 28 vCPU, 136 GB, 264 GB
 disk (VM 110 NetBox and VM 300 EVE-NG).
@@ -21,7 +21,7 @@ disk (VM 110 NetBox and VM 300 EVE-NG).
 
 | VM | Phase | OS / image | vCPU | RAM (GB) | Disk (GB) | Notes |
 |---|---|---|---|---|---|---|
-| 300 `eve-ng` (existing) | - | EVE-NG Pro 6.5 | 24 | 128 | 200 | unchanged; internal budget in section 3 |
+| 300 `eve-ng` (existing) | - | EVE-NG Pro 6.5 | 24 | 168 | 300 | grown 128 -> 168 GB RAM and 200 -> 300 GB disk for design-lab (ADR 0094, section 3b); internal budget in section 3 |
 | 110 `netbox` (existing) | 2 | Ubuntu 24.04 | 4 | 8 | 64 | unchanged (assumption 17); gains a `vmbr1` NIC |
 | `oob-gw` | 2 | Ubuntu 24.04 cloud | 1 | 1 | 16 | NAT + forwarding resolver + NTP; 16 GB because clones inherit the template disk |
 | `k3s-01` | 3 | Ubuntu 24.04 cloud | 4 | 12 | 80 | 30 GB OS + 50 GB Longhorn |
@@ -41,21 +41,24 @@ disk (VM 110 NetBox and VM 300 EVE-NG).
 | `redis-03` | 8 | Ubuntu 24.04 cloud | 1 | 2 | 16 | Redis 7.4 + Sentinel |
 | `iag-01` | 8 | Ubuntu 24.04 cloud | 4 | 6 | 60 | Gateway 5 cluster (gateway5, etcd, runner) |
 | `tools-01` | 8 | Ubuntu 24.04 cloud | 4 | 8 | 40 | MCP server, Ollama (in-lab model) |
-| **Total** | | | **79** | **256** | **1,235** | dc01 removed (ADR 0050), Panorama 16 GB (lever 2), the eleven S11 VMs added and VM 205 retired at S11.8 (ADR 0053); `itential-dev` (VM 205) and `clab` (VM 230), added by ADR 0063, deleted 2026-12-01 (ADR 0089): -16 vCPU / 44 GB / 220 GB |
+| **Total** | | | **79** | **296** | **1,335** | dc01 removed (ADR 0050), Panorama 16 GB (lever 2), the eleven S11 VMs added and VM 205 retired at S11.8 (ADR 0053); `itential-dev` (VM 205) and `clab` (VM 230), added by ADR 0063, deleted 2026-12-01 (ADR 0089): -16 vCPU / 44 GB / 220 GB; EVE-NG grown for design-lab (ADR 0094): +40 GB / +100 GB |
 | Ceiling | | | 108 | 300 | 1,500 | VMs only; the 200 GB `/srv/images` thin LV takes the pool's allocation to 1,655, which only thin provisioning allows: disk is thin, usage decides (section 1) |
-| **Headroom** | | | **29 vCPU** | **44 GB** | plan; the dev stack's deletion (ADR 0089) gave back the 44 GB its two VMs held. The ceiling stays at the owner-approved 300 GB |
+| **Headroom** | | | **29 vCPU** | **4 GB** | plan; the dev stack's deletion (ADR 0089) gave back the 44 GB its two VMs held, and 40 of them went to EVE-NG for design-lab (ADR 0094). The ceiling stays at the owner-approved 300 GB |
 
-RAM is the binding constraint. The plan sums to **256 GB against the 300 GB ceiling**: the eleven production VMs
+RAM is the binding constraint. The plan sums to **296 GB against the 300 GB ceiling** (256 GB until ADR 0094 grew
+EVE-NG by 40 GB for design-lab): the eleven production VMs
 of ADR 0053 are in, VM 205 came out when S11.8 retired the dev-stack (2026-09-10), came back as `itential-dev`
 (ADR 0063, 2026-09-16) because Copilot needed a sandbox that was not production, and went again with `clab` when
 the dev stack was deleted (ADR 0089, 2026-12-01). The owner had raised the ceiling from 280 to 296 GB to hold the
 sandbox, and to 300 GB when the `clab` VM grew 16 -> 20 GB for 4 GB vEOS switches (2026-09-17); it stays there. Measured on the hypervisor
 **2026-09-11: 17 VMs running, 67 vCPU, 222 GB** — `eve-ng`, `netbox-prod`, `oob-gw`, the three k3s nodes and
 the eleven production VMs; `itential-dev` and `clab` added 44 GB until they were deleted (ADR 0089). The
-firewall-track VMs (`nios`, `panorama`, 32 GB) are inside the total and fit in the 44 GB of headroom; the levers in
-section 5 stay available if they are needed.
+firewall-track VMs (`nios`, `panorama`, 32 GB) are inside the total. The 4 GB of headroom left after ADR 0094 is
+thin: anything new on Proxmox pulls a lever in section 5 first, the first of which now gives design-lab's 40 GB back.
+The host has 314 GB usable and two sockets, so VM 300 at 168 GB spans both NUMA nodes (it already spans both sockets'
+cores); nothing measured says that matters for idle lab nodes, and V-01 below is where it would show.
 
-## 3. EVE-NG internal budget (inside VM 300: 24 vCPU / 128 GB)
+## 3. EVE-NG internal budget (inside VM 300: 24 vCPU / 168 GB)
 
 Node sizes are the manifest's "Lab" values. CPU inside EVE-NG is
 oversubscribed on purpose (idle lab nodes use little CPU); the PAN-OS boot-storm
@@ -71,10 +74,15 @@ drill (PID E3) is what proves the CPU figure is survivable.
 | `br1-host01`, `br2-host01` | `ubuntu` 24.04 (Alpine deferred, ADR 0034) | 2 | 1 | 1 | 2 | 2 |
 | EVE-NG host OS, Docker, KSM | | | | | | ~6 |
 | **Total** | | **21 nodes** | | | **47** (2:1 on 24 vCPU) | **111** |
-| Ceiling | | | | | | 115 |
+| This repository's share | | | | | | 115 |
+| design-lab's share (section 3b) | | | | | | 40 |
+| Ceiling | | | | | | 155 |
 
 Adding a node inside EVE-NG is a change to this table and to `topology/`;
-the builder refuses a topology whose RAM sum exceeds the ceiling.
+the builder refuses a topology whose RAM sum exceeds this repository's share. The share is the old ceiling: the 40 GB
+ADR 0094 added belong to design-lab, so a topology that grows into them is a decision, not an edit. VM 300's RAM minus
+the ceiling stays **13 GB** (128 - 115 before, 168 - 155 now): design-lab reads EVE-NG's total from `/api/status` and
+subtracts that gap (its `eve_reserved_gb`) to get the ceiling, so the gap and the ceiling move together.
 
 ### 3a. The scratch lab, on loan from the Palo Alto reservation (ADR 0084)
 
@@ -87,8 +95,28 @@ the scratch topology exists, and checks the sum below.
 |---|---|---|---|---|---|---|
 | `skl-r1`, `skl-r2`, `skl-r3` (scratch) | `c8000v` 17.13.01a | 3 | 2 | 6 | 6 | 18 |
 
-With the loan: enterprise nodes without the firewalls (73) + scratch (18) + EVE-NG host (~6) = **97 GB** of the
-115 GB ceiling; vCPU 31 + 6 = 37 on 24 (oversubscribed as above).
+With the loan: enterprise nodes without the firewalls (73) + scratch (18) + EVE-NG host (~6) = **97 GB** of this
+repository's 115 GB share; vCPU 31 + 6 = 37 on 24 (oversubscribed as above).
+
+### 3b. design-lab's share (ADR 0094)
+
+The separate design-lab project (ADR 0091) builds one disposable lab per design in `/design-lab/` with its own account
+(ADR 0093). It sizes and checks its labs itself, live, before every deploy: running nodes in every other lab + the
+EVE-NG host (6 GB) + its lab's RAM must fit the 155 GB ceiling, or it refuses (its spec 05, `BUDGET_EXCEEDED`). The
+40 GB were sized from its plan, not measured here:
+
+| design-lab lab | Nodes | RAM (GB) | With today's other labs running (73 + 18 + 6 = 97 GB) |
+|---|---|---|---|
+| Walking skeleton | 4 | 16 | 113 of 155 |
+| Prototype-0 (C8000v at 4 GB, assumed; its V-03) | 7 C8000v + 2 vEOS | 36 | 133 of 155 |
+| Prototype-0 at the 6 GB C8000v fallback | 7 C8000v + 2 vEOS | 50 | 147 of 155 |
+
+With the firewall track on (`lab.firewalls: true`, the scratch lab deleted: 105 + 6 = 111 GB), a 36 GB design lab
+needs 147 GB and still fits; the 50 GB fallback does not (161), so design-lab waits or the owner stops something with
+that lab's own tooling. design-lab never stops another lab.
+
+Disk: VM 300's disk grows 200 -> 300 GB so that at least 150 GB stay free for design-lab's node overlays (its V-01;
+discovery recorded 39 GB used on 2026-09-06, today's figure is measured at apply time, ADR 0094).
 
 ## 4. k3s workload budget (inside the three 4 vCPU / 12 GB nodes)
 
@@ -120,9 +148,9 @@ to 128 GB. Recorded here so that Phase 3 does not discover it.
 
 ## 5. Levers, in the order they are pulled
 
-1. **Trim EVE-NG from 128 GB to 120 GB** (frees 8 GB; requires an EVE-NG
-   restart, an approval-gated action). Internal budget is 111 GB so this is
-   safe.
+1. **Give design-lab's 40 GB back: EVE-NG 168 -> 128 GB** (ADR 0094; requires stopping every EVE-NG lab and
+   restarting VM 300, an approval-gated action). design-lab then fits only while other labs are stopped. Trimming
+   further, to 120 GB, frees another 8 GB: this repository's labs plan 111 GB of their 115 GB share.
 2. ~~**Panorama 24 -> 16 GB** (frees 8 GB) if it runs in Management Only mode
    without complaint; verified by `show system resources` in Phase 10.~~ Pulled with ADR 0053.
 3. ~~**Containerlab 16 -> 12 GB** (frees 4 GB) if only five cEOS nodes are used.~~ No longer holds: the dev
