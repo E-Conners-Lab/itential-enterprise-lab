@@ -1,0 +1,246 @@
+---
+# ADR 0092, included by vault-prod-config.yml (`make vault-design-lab`): Vault access for the separate design-lab
+# project (itential/versions.yaml vault.design_lab). One policy that reads and writes design-lab's own KV subtree and
+# only reads the platform credentials the owner keeps under its _platform/ branch; one AppRole per client Mac, bound to
+# that Mac's address (topology/ipam.yaml home_lan.mcp_clients), whose tokens last an hour at most. The lab-admin login
+# may write all of it (an itential-* policy and AppRole roles), so no root token is needed. Then the binding and the
+# policy are proven from this workstation: its own role logs in, every other machine's is refused, and the token it got
+# may do exactly what the policy says on design-lab's paths and nothing on the lab's other secrets.
+- name: The design-lab settings and its client machines
+  ansible.builtin.set_fact:
+    dl: "{{ vault.design_lab }}"
+    dl_clients: "{{ home_lan.mcp_clients | selectattr('hostname', 'in', vault.design_lab.clients) | list }}"
+    dl_ws: "{{ design_lab_workstation | default('mac-mini') }}"
+    dl_kv: "{{ vault.kv_mount }}"
+
+- name: Every design-lab client is a recorded client machine, and this workstation is one of them
+  ansible.builtin.assert:
+    that:
+      - (dl_clients | length) == (dl.clients | length)
+      - dl_ws in dl.clients
+    fail_msg: >-
+      vault.design_lab.clients {{ dl.clients }} must name hosts in topology/ipam.yaml home_lan.mcp_clients, and
+      design_lab_workstation {{ dl_ws }} must be one of them
+    quiet: true
+
+# --- the policy and one AppRole per machine ----------------------------------------------------------------------
+# The _platform/ paths are more specific than the subtree's, so Vault applies them (read only) there.
+- name: The design-lab policy text
+  ansible.builtin.set_fact:
+    dl_policy: |
+      # ADR 0092: design-lab's per-lab secrets, and read-only access to the platform credentials the owner sets
+      path "{{ dl_kv }}/data/{{ dl.path }}/*" { capabilities = ["create", "read", "update", "patch", "delete"] }
+      path "{{ dl_kv }}/metadata/{{ dl.path }}/*" { capabilities = ["read", "list", "delete"] }
+      path "{{ dl_kv }}/data/{{ dl.platform_path }}/*" { capabilities = ["read"] }
+      path "{{ dl_kv }}/metadata/{{ dl.platform_path }}/*" { capabilities = ["read", "list"] }
+
+- name: Current policy {{ dl.policy }}
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/policies/acl/{{ dl.policy }}"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    status_code: [200, 404]
+  register: dl_policy_now
+  changed_when: false
+  no_log: true
+
+- name: The policy reads and writes design-lab's subtree and only reads its _platform branch, as {{ dl.policy }}
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/policies/acl/{{ dl.policy }}"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    method: PUT
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    body_format: json
+    body: {policy: "{{ dl_policy }}"}
+    status_code: [204]
+  when: dl_policy_now.status == 404 or (dl_policy_now.json.data.policy | default('')) != dl_policy
+  changed_when: true
+  no_log: true
+
+- name: Current design-lab roles
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/{{ vault.approle_mount }}/role/{{ dl.approle_prefix }}{{ item.hostname }}"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    status_code: [200, 404]
+  loop: "{{ dl_clients }}"
+  loop_control:
+    label: "{{ dl.approle_prefix }}{{ item.hostname }}"
+  register: dl_roles_now
+  changed_when: false
+  no_log: true
+
+# Secret IDs with no TTL and no use limit (design-lab logs in at the start of each session), bound to the machine's
+# address; the token a login gets lasts token_ttl and cannot be renewed past token_max_ttl (an hour). A single-host
+# token_bound_cidrs comes back without its /32, so both sides are compared without it (tasks/vault-mcp-tokens.yml).
+- name: AppRole per design-lab client, bound to its address
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/{{ vault.approle_mount }}/role/{{ dl.approle_prefix }}{{ item.item.hostname }}"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    body_format: json
+    body: "{{ wanted }}"
+    status_code: [204]
+  vars:
+    cidr: "{{ item.item.address }}/32"
+    wanted:
+      token_policies: ["{{ dl.policy }}"]
+      token_ttl: "{{ dl.token_ttl }}"
+      token_max_ttl: "{{ dl.token_max_ttl }}"
+      secret_id_ttl: 0
+      secret_id_num_uses: 0
+      secret_id_bound_cidrs: ["{{ cidr }}"]
+      token_bound_cidrs: ["{{ cidr }}"]
+  loop: "{{ dl_roles_now.results }}"
+  loop_control:
+    label: "{{ dl.approle_prefix }}{{ item.item.hostname }} from {{ item.item.address }}"
+  when: >-
+    item.status == 404
+    or (item.json.data.token_policies | sort) != [dl.policy]
+    or item.json.data.token_ttl != dl.token_ttl
+    or item.json.data.token_max_ttl != dl.token_max_ttl
+    or item.json.data.secret_id_ttl != 0
+    or item.json.data.secret_id_num_uses != 0
+    or (item.json.data.secret_id_bound_cidrs | default([], true) | map('regex_replace', '/32$', '') | list) != [item.item.address]
+    or (item.json.data.token_bound_cidrs | default([], true) | map('regex_replace', '/32$', '') | list) != [item.item.address]
+  changed_when: true
+  no_log: true
+
+- name: Role IDs of the design-lab roles (not secret)
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/{{ vault.approle_mount }}/role/{{ dl.approle_prefix }}{{ item.hostname }}/role-id"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+  loop: "{{ dl_clients }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  register: dl_role_id_reads
+  changed_when: false
+  no_log: true
+
+# --- prove it on the real path from this workstation ------------------------------------------------------------
+- name: One-use, five-minute secret IDs, one per design-lab role, to try from this workstation
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/{{ vault.approle_mount }}/role/{{ dl.approle_prefix }}{{ item.hostname }}/secret-id"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    body_format: json
+    body: {ttl: 300, num_uses: 1, metadata: '{"issued_by": "vault-design-lab.yml binding test"}'}
+  loop: "{{ dl_clients }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+  register: dl_test_ids
+  no_log: true
+
+- name: Login from this workstation with each design-lab role
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/{{ vault.approle_mount }}/login"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    method: POST
+    body_format: json
+    body: {role_id: "{{ item.0.json.data.role_id }}", secret_id: "{{ item.1.json.data.secret_id }}"}
+    status_code: [200, 400, 403]
+  loop: "{{ dl_role_id_reads.results | zip(dl_test_ids.results) | list }}"
+  loop_control:
+    label: "{{ item.0.item.hostname }}"
+  register: dl_logins
+  no_log: true
+
+# Reduced out of sight first: the raw results hold the login tokens (vault-prod-config.yml, 2026-09-29)
+- name: Who was let in from here
+  ansible.builtin.set_fact:
+    dl_login_seen: >-
+      {{ dl_logins.results | map(attribute='item.0.item.hostname') | zip(dl_logins.results | map(attribute='status')) | list }}
+    dl_ws_token: >-
+      {{ (dl_logins.results | selectattr('item.0.item.hostname', 'equalto', dl_ws) | first).json.auth.client_token
+         | default('') }}
+  no_log: true
+
+- name: Only this workstation's own design-lab role logs in from here
+  ansible.builtin.assert:
+    that: (item.1 == 200) == (item.0 == dl_ws)
+    fail_msg: "{{ item.0 }}'s design-lab role from {{ dl_ws }}: HTTP {{ item.1 }}"
+    success_msg: "{{ item.0 }}'s design-lab role from {{ dl_ws }}: HTTP {{ item.1 }}"
+  loop: "{{ dl_login_seen }}"
+  loop_control:
+    label: "{{ item.0 }}"
+
+- name: The login's own view of itself (policies and lifetime; never the token)
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/token/lookup-self"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    headers: {X-Vault-Token: "{{ dl_ws_token }}"}
+  register: dl_self
+  no_log: true
+
+- name: What the login may do on design-lab's paths and on the lab's other secrets
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/capabilities-self"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    method: POST
+    headers: {X-Vault-Token: "{{ dl_ws_token }}"}
+    body_format: json
+    body: {paths: "{{ dl_probe_paths }}"}
+  vars:
+    dl_probe_paths:
+      - "{{ dl_kv }}/data/{{ dl.path }}/check/automation"
+      - "{{ dl_kv }}/metadata/{{ dl.path }}/check/automation"
+      - "{{ dl_kv }}/data/{{ dl.platform_path }}/eve"
+      - "{{ dl_kv }}/metadata/{{ dl.platform_path }}/eve"
+      - "{{ dl_kv }}/data/devices/automation"
+      - "{{ dl_kv }}/data/services/netbox"
+      - "sys/policies/acl/{{ dl.policy }}"
+  register: dl_caps
+  no_log: true
+
+- name: The login holds only the design-lab policy, for an hour at most, and may do exactly what the policy says
+  ansible.builtin.assert:
+    that:
+      - (s.policies | sort) == (['default', dl.policy] | sort)
+      - s.ttl | int <= dl.token_max_ttl
+      - s.creation_ttl | int <= dl.token_max_ttl
+      - s.explicit_max_ttl | int == 0 or s.explicit_max_ttl | int <= dl.token_max_ttl
+      - (c[dl_kv ~ '/data/' ~ dl.path ~ '/check/automation'] | sort) == (['create', 'delete', 'patch', 'read', 'update'] | sort)
+      - (c[dl_kv ~ '/metadata/' ~ dl.path ~ '/check/automation'] | sort) == (['delete', 'list', 'read'] | sort)
+      - c[dl_kv ~ '/data/' ~ dl.platform_path ~ '/eve'] == ['read']
+      - (c[dl_kv ~ '/metadata/' ~ dl.platform_path ~ '/eve'] | sort) == (['list', 'read'] | sort)
+      - c[dl_kv ~ '/data/devices/automation'] == ['deny']
+      - c[dl_kv ~ '/data/services/netbox'] == ['deny']
+      - c['sys/policies/acl/' ~ dl.policy] == ['deny']
+    fail_msg: "design-lab login: policies {{ s.policies }}, ttl {{ s.ttl }}, capabilities {{ c }}"
+    success_msg: "design-lab login: policies {{ s.policies }}, ttl {{ s.ttl }}s"
+  vars:
+    s: "{{ dl_self.json.data }}"
+    c: "{{ dl_caps.json.data | default(dl_caps.json) }}"
+
+- name: The test login's token revoked
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/token/revoke-self"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    method: POST
+    headers: {X-Vault-Token: "{{ dl_ws_token }}"}
+    status_code: [204]
+  changed_when: false
+  no_log: true
+
+# Spent (accepted) and refused one-use IDs both answer 500 "failed to find accessor entry" (vault-prod-config.yml)
+- name: The design-lab test secret IDs destroyed
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/{{ vault.approle_mount }}/role/{{ role }}/secret-id-accessor/destroy"
+    ca_path: "{{ playbook_dir }}/../../docs/lab-root-ca.crt"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    body_format: json
+    body: {secret_id_accessor: "{{ item.json.data.secret_id_accessor }}"}
+    status_code: [204, 500]
+  vars:
+    role: "{{ dl.approle_prefix }}{{ item.item.hostname }}"
+  loop: "{{ dl_test_ids.results }}"
+  loop_control:
+    label: "{{ item.item.hostname }}"
+  register: dl_destroy
+  failed_when: >-
+    dl_destroy.status == 500 and 'failed to find accessor entry' not in (dl_destroy.json.errors | default([]) | join(' '))
+  no_log: true

@@ -2,10 +2,11 @@
 # Phase 9a step 3 (ADR 0065): configure production's Vault - `make vault-config`. The KV v2 mount, the two read-only
 # AppRoles and the PSK writer (ADR 0068) bound to their own hosts' addresses (topology/ipam.yaml), and the seeds from
 # .env, all through the task file the dev tier proved (tasks/vault-config.yml); the MCP server's client roles come
-# from tasks/vault-mcp-tokens.yml (ADR 0083). Then the binding is proven on the real
-# path instead of assumed: a one-use, five-minute secret ID per role and host must log in from that host, and one from
-# this workstation must be refused. The token is the root token from the owner's init file (VAULT_INIT_FILE), read
-# without printing it; VAULT_TOKEN overrides it (for example the owner's lab-admin login, now that root is revoked).
+# from tasks/vault-mcp-tokens.yml (ADR 0083), design-lab's from tasks/vault-design-lab.yml (ADR 0092). Then the
+# binding is proven on the real path instead of assumed: a one-use, five-minute secret ID per role and host must log in
+# from that host, and one from this workstation must be refused. The token is the root token from the owner's init
+# file (VAULT_INIT_FILE), read without printing it; VAULT_TOKEN overrides it (for example the owner's lab-admin login,
+# now that root is revoked).
 - name: Configure production's Vault
   hosts: localhost
   connection: local
@@ -224,6 +225,13 @@
         file: tasks/vault-mcp-tokens.yml
         apply: {tags: [mcp-tokens]}
       tags: [mcp-tokens]
+
+    # --- ADR 0092: the separate design-lab project's policy and its client Macs' AppRoles ----------------------------
+    - name: The design-lab policy and client roles
+      ansible.builtin.include_tasks:
+        file: tasks/vault-design-lab.yml
+        apply: {tags: [design-lab]}
+      tags: [design-lab]
 
 - name: Each reader host can log in to its role
   hosts: vault_readers
