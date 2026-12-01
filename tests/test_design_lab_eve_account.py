@@ -45,6 +45,7 @@ class FakeEve:
         self.admin_view_role: object = None
         self.delete_ok = True
         self.refuse_logins: set[str] = set()  # e.g. the licence's admin sessions are all taken
+        self.refusal = {"status": "fail", "code": 401, "message": "Invalid username or password"}
         self.status_data: dict = {"mem": 40, "disk": 60, "version": "6.5.0-27"}
         self.logins: list[tuple[str, bool]] = []
         self.calls: list[tuple[str, str, str, dict | None]] = []
@@ -141,7 +142,9 @@ def lab(monkeypatch):
 
     def login(self, user, password):
         self._who = user
-        return eve.login(user, password)
+        ok = eve.login(user, password)
+        self.refusal = "" if ok else acct.login_refusal(200, eve.refusal, password)
+        return ok
 
     def call(self, method, path, body=None):
         events.append(("eve", method, path))
@@ -425,13 +428,67 @@ def test_a_corrected_table_is_all_a_different_encoding_needs(lab, monkeypatch) -
 
 
 def test_a_refused_account_login_is_not_proven_and_not_deleted(lab, capsys) -> None:
-    """A third admin session may be refused by the licence: that is not a wrong role."""
-    eve, _, _ = lab
+    """A third admin session may be refused by the licence: that is not a wrong role. EVE-NG's own answer is shown."""
+    eve, vault, _ = lab
     eve.refuse_logins = {_svc()}
+    eve.refusal = {"status": "fail", "code": 403, "message": "Maximum number of admin sessions reached"}
     assert _ensure() == 1
     out = capsys.readouterr().out
     assert _svc() in eve.users and not [w for w in _user_writes(eve) if w[0] == "DELETE"]
     assert "not proven" in out and "2 concurrent admin sessions" in out
+    assert f"EVE-NG refused {_svc()}'s login (HTTP 200, code 403: Maximum number of admin sessions reached)" in out
+    assert vault.data["password"] not in out
+
+
+def test_an_unreadable_auth_answer_is_named(lab, monkeypatch, capsys) -> None:
+    eve, _, _ = lab
+    route = eve.route
+
+    def no_auth(who, method, path, body):
+        if who == _svc() and path == "/auth":
+            eve.calls.append((who, method, path, body))
+            return {"status": "fail", "code": 412, "message": "session expired"}
+        return route(who, method, path, body)
+
+    monkeypatch.setattr(eve, "route", no_auth)
+    assert _ensure() == 1
+    assert f"GET /api/auth as {_svc()} answered 412 session expired" in capsys.readouterr().out
+
+
+def test_a_login_refusal_shows_eve_ngs_answer_and_never_the_password() -> None:
+    body = {"status": "fail", "code": 403, "message": "Licensed admin sessions exceeded (90044)"}
+    assert acct.login_refusal(403, body, "pw-1") == "HTTP 403, code 403: Licensed admin sessions exceeded (90044)"
+    echoed = {"status": "fail", "code": 400, "message": "bad password pw-SECRET-1 for svc-design-lab"}
+    assert acct.login_refusal(400, echoed, "pw-SECRET-1") == "HTTP 400, code 400: bad password *** for svc-design-lab"
+    assert acct.login_refusal(502, None, "pw-1") == "HTTP 502, non-JSON answer"
+    assert acct.login_refusal(200, {"status": "fail"}, "") == "HTTP 200, code None: no message"
+
+
+def test_the_real_login_keeps_eve_ngs_answer() -> None:
+    class Answer:
+        def __init__(self, status: int, body: object) -> None:
+            self.status_code, self._body = status, body
+
+        def json(self) -> object:
+            if self._body is None:
+                raise ValueError("not JSON")
+            return self._body
+
+    class Session:
+        def __init__(self, answer: Answer) -> None:
+            self.answer, self.sent = answer, []
+
+        def post(self, url, json, timeout):
+            self.sent.append((url, json))
+            return self.answer
+
+    api = acct.EveApi("eve.test")
+    api.s = Session(Answer(403, {"status": "fail", "code": 403, "message": "too many sessions"}))
+    assert not api.login("svc-design-lab", "pw-1") and api.refusal == "HTTP 403, code 403: too many sessions"
+    api.s = Session(Answer(502, None))
+    assert not api.login("svc-design-lab", "pw-1") and api.refusal == "HTTP 502, non-JSON answer"
+    api.s = Session(Answer(200, {"status": "success", "code": 200}))
+    assert api.login("svc-design-lab", "pw-1") and api.refusal == ""
 
 
 def test_every_account_login_is_logged_out_again(lab) -> None:
@@ -538,7 +595,18 @@ def test_a_refused_probe_login_names_the_session_limit(lab, capsys) -> None:
     assert _ensure() == 0
     eve.refuse_logins = {_svc()}
     assert acct.probe("eve.test", "admin", ADMIN_PW) == 1
-    assert "2 concurrent admin sessions" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "2 concurrent admin sessions" in out
+    assert f"EVE-NG refused {_svc()}'s login (HTTP 200, code 401: Invalid username or password)" in out
+
+
+def test_a_refused_admin_login_shows_eve_ngs_answer(lab, capsys) -> None:
+    eve, _, _ = lab
+    eve.refuse_logins = {"admin"}
+    assert _ensure() == 1
+    out = capsys.readouterr().out
+    assert "EVE-NG refused the admin login (HTTP 200, code 401: Invalid username or password)" in out
+    assert ADMIN_PW not in out
 
 
 # --- wiring -----------------------------------------------------------------------------------------------------------

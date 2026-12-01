@@ -84,8 +84,20 @@ class ReadOnlyViolation(RuntimeError):
     """A request the probe's allowlist does not admit; raised before anything is sent."""
 
 
+def login_refusal(status: int, body: object, password: str) -> str:
+    """EVE-NG's answer to a refused login, for the operator: its HTTP status, code and message, never the password."""
+    if not isinstance(body, dict):
+        return f"HTTP {status}, non-JSON answer"
+    message = str(body.get("message") or "no message")
+    if password:
+        message = message.replace(password, "***")
+    return f"HTTP {status}, code {body.get('code')}: {message}"
+
+
 class EveApi:
     """A logged-in EVE-NG API session. EVE-NG presents its own certificate, not the lab CA's (docs/manual-steps.md 6c)."""
+
+    refusal = ""  # EVE-NG's answer to this session's last refused login (login_refusal); "" after a success
 
     def __init__(self, host: str) -> None:
         self.base = f"https://{host}/api"
@@ -95,9 +107,14 @@ class EveApi:
     def login(self, user: str, password: str) -> bool:
         r = self.s.post(f"{self.base}/auth/login", json={"username": user, "password": password, "html5": "-1"}, timeout=20)
         try:
-            return r.json().get("status") == "success"
+            body = r.json()
         except ValueError:
-            return False
+            body = None
+        if isinstance(body, dict) and body.get("status") == "success":
+            self.refusal = ""
+            return True
+        self.refusal = login_refusal(r.status_code, body, password)
+        return False
 
     def logout(self) -> None:
         """End this login's session, so it does not hold one of the licence's admin sessions."""
@@ -185,23 +202,28 @@ def listing_has_licence_roles(listing: dict[str, str]) -> bool:
     return all(str(role_api(name)) in listing for name in LICENCE["roles"])
 
 
-def role_views(admin: EveApi, host: str, password: str) -> dict[str, object]:
-    """The account's role as each view in role_readback answers, raw; None where the view cannot be read.
+def role_views(admin: EveApi, host: str, password: str) -> tuple[dict[str, object], str]:
+    """The account's role as each view in role_readback answers, raw (None where the view cannot be read), and EVE-NG's
+    answer when the session view cannot be read ("" when it can).
 
     session: the account's own GET /api/auth, the role EVE-NG enforces (the login is logged out again, so it does not
     hold one of the licence's admin sessions). admin_view: admin's GET /api/users/<name>.
     """
-    views: dict[str, object] = {}
+    name, views, why = ACCOUNT["username"], {}, ""
     for view in READBACK:
-        if view == "session":
-            svc = EveApi(host)
-            body = svc.call("GET", "/auth") if svc.login(ACCOUNT["username"], password) else {}
-            if body:
-                svc.logout()
+        if view != "session":
+            body = admin.call("GET", f"/users/{name}")
         else:
-            body = admin.call("GET", f"/users/{ACCOUNT['username']}")
+            svc = EveApi(host)
+            if svc.login(name, password):
+                body = svc.call("GET", "/auth")
+                svc.logout()
+                if body.get("status") != "success":
+                    why = f"GET /api/auth as {name} answered {body.get('code')} {body.get('message')}"
+            else:
+                body, why = {}, f"EVE-NG refused {name}'s login ({svc.refusal})"
         views[view] = (body.get("data") or {}).get("role") if body.get("status") == "success" else None
-    return views
+    return views, why
 
 
 def shown(views: dict[str, object]) -> str:
@@ -210,8 +232,8 @@ def shown(views: dict[str, object]) -> str:
 
 def sessions_hint() -> str:
     return (f"This EVE-NG {LICENCE['edition']} licence allows {LICENCE['admin_sessions']} concurrent admin sessions, "
-            f"and {ACCOUNT['username']} is an admin: log out of the web UI or wait for an eve/build.py run to end, "
-            f"then run again.")
+            f"and {ACCOUNT['username']} is an admin: if EVE-NG's answer is a session or licence limit, log out of the "
+            f"web UI or wait for an eve/build.py run to end, then run again.")
 
 
 # --- ensure -----------------------------------------------------------------------------------------------------------
@@ -306,14 +328,14 @@ def ensure(host: str, admin_user: str, admin_password: str, rotate: bool) -> int
         return 1
     admin = EveApi(host)
     if not admin.login(admin_user, admin_password):
-        print("EVE-NG refused the admin login (EVE_USERNAME / EVE_PASSWORD in .env) - nothing done")
+        print(f"EVE-NG refused the admin login ({admin.refusal}); EVE_USERNAME / EVE_PASSWORD in .env? Nothing done")
         return 1
     password = vault_password(rotate)
     if password is None:
         return 1
     obj = current_user(admin)
     if obj is not None:
-        views = role_views(admin, host, password)
+        views, _ = role_views(admin, host, password)
         refusal = unmapped_refusal(views)
         if refusal:
             print(refusal)
@@ -349,12 +371,11 @@ def settle(admin: EveApi, host: str, password: str, write_ok: bool, created: boo
     if current_user(admin) is None:
         print(manual_create_hint() if created else f"{name} is gone from EVE-NG: run make eve-design-lab-account again")
         return 1
-    views = role_views(admin, host, password)
+    views, why = role_views(admin, host, password)
     if any(raw is not None and role_name(raw) != role for raw in views.values()):
         return remove_account(admin, host, password, views)
     if any(raw is None for raw in views.values()):
-        print(f"{name}'s role is not proven: {shown(views)}. A view that cannot be read is usually a refused login. "
-              f"{sessions_hint()}")
+        print(f"{name}'s role is not proven: {shown(views)}. {why or 'A view could not be read'}. {sessions_hint()}")
         return 1
     if not write_ok:
         return 1
@@ -447,12 +468,12 @@ def probe(host: str, admin_user: str, admin_password: str) -> int:
         return 1
     svc, admin = ReadOnlyEve(host), ReadOnlyEve(host)
     if not svc.login(ACCOUNT["username"], stored["password"]):
-        print(f"{ACCOUNT['username']} cannot log in with the Vault password: make eve-design-lab-account. "
-              f"{sessions_hint()}")
+        print(f"EVE-NG refused {ACCOUNT['username']}'s login ({svc.refusal}). {sessions_hint()} If it names the "
+              f"password, run make eve-design-lab-account.")
         return 1
     try:
         if not admin.login(admin_user, admin_password):
-            print("EVE-NG refused the admin login (EVE_USERNAME / EVE_PASSWORD in .env)")
+            print(f"EVE-NG refused the admin login ({admin.refusal}); EVE_USERNAME / EVE_PASSWORD in .env?")
             return 1
         print(f"V-06 probe as {ACCOUNT['username']} (read only, ADR 0093):")
         print("\n".join(probe_report(svc, admin)))
