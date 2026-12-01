@@ -335,13 +335,31 @@ looked for a file that exists only in the other image.
 
 The first fix — restart the runner when the server changed — was a race, not a fix: the server rewrites the
 store with its own path *every time it reconnects to Gateway Manager*, which a Platform restart causes. The
-gateway play is now how the store is put right after anything that reconnected the gateway, and it
-registers the runner's services **last**, unconditionally. The server also announces itself by its Compose
-service name rather than `0.0.0.0`, because with distributed execution the runner dials the server back on
-the address it announces.
+gateway play registers the runner's services **last**, unconditionally. The server also announces itself by
+its Compose service name rather than `0.0.0.0`, because with distributed execution the runner dials the
+server back on the address it announces.
 
-Only a **live** device call catches this. Every other read is served from the cache, which is why S11.5
-now issues one.
+Re-running the play after every reconnect was still a manual step, and on 2026-11-30 it was missed: the key
+flipped some time between 03:01Z that day and 02:30Z the next, and every device read and push failed until
+`docker restart gateway5-runner` at 03:52Z on 2026-12-01. That step is now a guard on `iag-01`,
+**`gateway5-pex-guard`** (ADR 0090), which the gateway play installs. Every minute a systemd timer reads
+`gateway/lab/netsdk/v1/metadata/pexFilename` with `etcdctl` in the `etcd` container. When the key names any
+pex but the runner's `netsdk-glibc-linux-amd64.pex` at two checks in a row, the guard restarts
+`gateway5-runner`; it is right again within about two minutes of the flip. It does not loop: it waits 5 and
+then 10 minutes before a second and a third restart, stops after three until the key is right again, and
+never restarts while terraform runs in the runner. What it did is in the journal:
+
+```bash
+journalctl -t gateway5-pex-guard --since today
+```
+
+An error-priority line (`journalctl -t gateway5-pex-guard -p err`: "no more restarts" or "cannot read")
+means the guard gave up or cannot see the store, and the unit shows as failed. Then restart the runner by
+hand and find out why the server keeps reconnecting. The guard's state is in
+`/var/lib/gateway5-pex-guard`, and it clears itself once the key names the runner's pex.
+
+Only a **live** device call catches the flip itself. Every other read is served from the cache, which is why
+S11.5 issues one; S11.5 also checks that the guard's timer is active.
 
 **A task reports `complete` and returns nothing.** `GATEWAY_SERVER_DISTRIBUTED_EXECUTION` was missing from
 the HA2 gateway Compose template. Without it, the server executes `runCode` on its own musl image, `pip`

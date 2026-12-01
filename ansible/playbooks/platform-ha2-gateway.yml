@@ -113,8 +113,9 @@
     # nodes register them and the last writer wins: the server writes its own musl path every time it
     # reconnects to Gateway Manager - which a Platform restart causes - while the execution lands on the glibc
     # runner, which then answers "netsdk-musl-linux-amd64.pex: No such file or directory" for every
-    # send-command. The restart is unconditional for that reason: this play is how the store is put right
-    # after anything that reconnected the gateway, and S11.5's live send-command is what catches it.
+    # send-command. The restart is unconditional for that reason: the play itself has just started the server.
+    # Between runs of the play, gateway5-pex-guard (below, ADR 0090) puts the store right, and S11.5's live
+    # send-command is what catches it if neither did.
     - name: Runner re-registers its netsdk services after the server (the store keeps the last writer's paths)
       ansible.builtin.command:
         cmd: docker compose restart gateway5-runner
@@ -127,6 +128,75 @@
       until: "'registered runner with database' in runner_log.stdout or 'registered runner with database' in runner_log.stderr"
       retries: 12
       delay: 5
+      changed_when: false
+
+    # ADR 0090: the server rewrites the netsdk pex key every time it reconnects to Gateway Manager, which a Platform
+    # restart causes, so the store goes wrong again between runs of this play (2026-11-30: every device command
+    # failed for about a day). The guard reads the key every minute and restarts the runner when it names any pex but
+    # the runner's, at two checks in a row, at most three times per flip with a doubling wait, and never while
+    # terraform runs in the runner. A oneshot service and the timer that starts it; its log is the journal.
+    - name: Netsdk pex guard script (itential/ha2/gateway5-pex-guard.sh.j2)
+      ansible.builtin.template:
+        src: ../../itential/ha2/gateway5-pex-guard.sh.j2
+        dest: /usr/local/sbin/gateway5-pex-guard.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Netsdk pex guard service (one check per start; the state lives in /var/lib/gateway5-pex-guard)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/gateway5-pex-guard.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Restart the Gateway 5 runner when the store names the server's netsdk pex (ADR 0090)
+          After=docker.service
+          Requisite=docker.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/gateway5-pex-guard.sh
+          StateDirectory=gateway5-pex-guard
+          SyslogIdentifier=gateway5-pex-guard
+          TimeoutStartSec=3min
+          NoNewPrivileges=yes
+          PrivateTmp=yes
+          ProtectSystem=full
+      register: pex_guard_service
+
+    - name: Netsdk pex guard timer (every minute)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/gateway5-pex-guard.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Check the Gateway 5 netsdk pex in the cluster store every minute (ADR 0090)
+
+          [Timer]
+          OnCalendar=minutely
+          AccuracySec=5s
+
+          [Install]
+          WantedBy=timers.target
+      register: pex_guard_timer
+
+    - name: Netsdk pex guard timer enabled and running
+      ansible.builtin.systemd:
+        name: gateway5-pex-guard.timer
+        enabled: true
+        state: "{{ 'restarted' if pex_guard_timer is changed else 'started' }}"
+        daemon_reload: "{{ pex_guard_service is changed or pex_guard_timer is changed }}"
+
+    # A guard that cannot read the key would fail quietly once a minute; one run now fails the play instead. The
+    # runner was restarted above, so the key names its pex and the run changes nothing.
+    - name: The guard reads the key now (fails the play if it cannot)
+      ansible.builtin.systemd:
+        name: gateway5-pex-guard.service
+        state: started
       changed_when: false
 
     - name: Read the client certificate for Gateway Manager
