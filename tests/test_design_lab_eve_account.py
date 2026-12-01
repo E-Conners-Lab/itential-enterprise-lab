@@ -35,26 +35,47 @@ class FakeEve:
         self.create_ok = True
         self.labs = {"/enterprise.unl": {1: 2, 2: 2, 3: 0}, "/skills-lab.unl": {1: 0, 2: 0}}
         self.svc_sees_running = False  # EVE-NG Pro: nodes run per user
+        # the role encoding: what /api/list/roles answers (None: it does not answer), how a written role value is
+        # stored (the owner's 2026-12-01 run: "editor" in, admin stored), and a hard-coded admin view (2016 source)
+        self.list_roles: dict | None = {"admin": "Administrator", "editor": "Editor", "user": "User"}
+        self.stored_as: dict = {}
+        self.admin_view_role: str | None = None
+        self.delete_ok = True
         self.calls: list[tuple[str, str, str, dict | None]] = []
+
+    def _store(self, body: dict) -> dict:
+        user = {k: v for k, v in body.items() if k != "password"}
+        user["role"] = self.stored_as.get(body["role"], body["role"])
+        return user
 
     def route(self, who: str, method: str, path: str, body: dict | None) -> dict:
         self.calls.append((who, method, path, body))
         ok = {"status": "success", "code": 200}
-        svc = acct.ACCOUNT["username"]
         if method == "GET" and path == "/users/":
             return {**ok, "data": dict(self.users)}
+        if method == "GET" and path == "/list/roles":
+            return {**ok, "data": dict(self.list_roles)} if self.list_roles is not None else {"status": "fail", "code": 404}
         if path.startswith("/users/"):
             name = path.rsplit("/", 1)[1]
             if method == "GET":
-                return {**ok, "data": dict(self.users[name])} if name in self.users else {"status": "fail", "code": 404}
+                if name not in self.users:
+                    return {"status": "fail", "code": 404}
+                shown = {**self.users[name], **({"role": self.admin_view_role} if self.admin_view_role else {})}
+                return {**ok, "data": shown}
             if method == "PUT" and name in self.users:
-                self.users[name] = {k: v for k, v in body.items() if k != "password"}
+                self.users[name] = self._store(body)
                 self.passwords[name] = body["password"]
+                return ok
+            if method == "DELETE" and name in self.users:
+                if not self.delete_ok:
+                    return {"status": "fail", "code": 500, "message": "refused"}
+                del self.users[name]
+                self.passwords.pop(name, None)
                 return ok
         if method == "POST" and path == "/users":
             if not self.create_ok:
                 return {"status": "fail", "code": 400, "message": "not supported"}
-            self.users[body["username"]] = {k: v for k, v in body.items() if k != "password"}
+            self.users[body["username"]] = self._store(body)
             self.passwords[body["username"]] = body["password"]
             return {**ok, "code": 201}
         if method == "GET" and path == "/folders/":
@@ -150,6 +171,25 @@ def test_the_vault_path_is_the_one_design_labs_policy_reads() -> None:
     assert CONFIG["vault"]["path"] == f"{dl['platform_path']}/eve" and "eve" in dl["platform_entries"]
 
 
+def test_the_role_table_is_least_privilege_first_and_names_the_accounts_role() -> None:
+    names = [r["name"] for r in CONFIG["roles"]]
+    assert names == ["user", "editor", "admin"], "least privilege first: a read-back is ranked by this order"
+    assert len({str(r["api"]) for r in CONFIG["roles"]}) == len(names), "one role per API value"
+    assert all(r["label"] for r in CONFIG["roles"])
+    assert CONFIG["account"]["role"] in names
+    assert CONFIG["role_readback"] and set(CONFIG["role_readback"]) <= {"session", "admin_view"}
+    assert "session" in CONFIG["role_readback"], "the role EVE-NG enforces is always read back"
+
+
+def test_a_role_value_maps_through_the_table_and_anything_else_counts_as_broadest() -> None:
+    assert acct.role_name("editor") == "editor" and acct.role_name("admin") == "admin"
+    for raw in ("Editor", "1", 1, None, ""):
+        assert acct.role_name(raw) == acct.UNKNOWN, raw
+    assert not acct.broader("user") and not acct.broader("editor")
+    assert acct.broader("admin") and acct.broader(acct.UNKNOWN)
+    assert acct.role_api("editor") == "editor"
+
+
 def test_the_protected_labs_are_the_enterprise_and_skills_labs() -> None:
     assert acct.protected_labs() == ["/enterprise.unl", "/skills-lab.unl"]
     for lab in acct.protected_labs():
@@ -180,7 +220,7 @@ def test_a_second_run_changes_nothing(lab) -> None:
     assert _ensure() == 0
     events.clear()
     assert _ensure() == 0
-    assert not [e for e in events if e[1] in ("POST", "PUT")], events
+    assert not [e for e in events if e[1] in ("POST", "PUT", "DELETE")], events
     assert len(vault.writes) == 1
 
 
@@ -237,6 +277,110 @@ def test_the_pod_is_the_lowest_free_one() -> None:
         acct.free_pod({str(i): {"pod": i} for i in range(1, 128)})
 
 
+# --- the role encoding and the fail-safe (the owner's run of 2026-12-01: "editor" sent, admin read back) --------------
+
+
+def _user_writes(eve: FakeEve) -> list[tuple[str, str]]:
+    return [(c[1], c[2]) for c in eve.calls if c[1] in ("POST", "PUT", "DELETE") and c[2].startswith("/users")]
+
+
+def _existing(eve: FakeEve, role: object, password: str = "temporary") -> None:
+    eve.users[_svc()] = {"username": _svc(), "role": role, "pod": 7, "name": "made by hand", "email": ""}
+    eve.passwords[_svc()] = password
+
+
+def test_a_role_table_that_does_not_match_eve_ngs_list_is_refused_before_any_write(lab, capsys) -> None:
+    eve, vault, _ = lab
+    eve.list_roles = {"0": "Administrator", "1": "Editor", "2": "User"}
+    assert _ensure() == 1
+    out = capsys.readouterr().out
+    assert "eve/design-lab.yaml" in out and "'1': 'Editor'" in out
+    assert not [c for c in eve.calls if c[1] != "GET"] and not vault.writes, "nothing written anywhere"
+
+
+def test_without_a_role_list_the_read_back_alone_proves_the_role(lab, capsys) -> None:
+    eve, _, _ = lab
+    eve.list_roles = None
+    assert _ensure() == 0 and eve.users[_svc()]["role"] == "editor"
+    assert "GET /api/list/roles" in capsys.readouterr().out
+
+
+def test_a_create_that_reads_back_broader_deletes_the_account_and_keeps_the_vault_password(lab, capsys) -> None:
+    eve, vault, _ = lab
+    eve.stored_as = {"editor": "admin"}
+    assert _ensure() == 1
+    out = capsys.readouterr().out
+    assert _svc() not in eve.users, "no admin account stays behind"
+    assert _user_writes(eve) == [("POST", "/users"), ("DELETE", f"/users/{_svc()}")]
+    assert "'admin'" in out and f"deleted {_svc()}" in out
+    assert "created EVE-NG user" not in out, "a create is not reported before its read-back"
+    assert vault.data is not None and vault.data["password"] not in out
+
+
+def test_a_put_that_reads_back_broader_deletes_the_account(lab) -> None:
+    eve, _, _ = lab
+    _existing(eve, "user")
+    eve.stored_as = {"editor": "admin"}
+    assert _ensure() == 1
+    assert [w[0] for w in _user_writes(eve)] == ["PUT", "DELETE"] and _svc() not in eve.users
+
+
+def test_a_delete_eve_ng_refuses_is_reported_as_an_owner_action(lab, capsys) -> None:
+    eve, _, _ = lab
+    eve.stored_as, eve.delete_ok = {"editor": "admin"}, False
+    assert _ensure() == 1
+    out = capsys.readouterr().out
+    assert "did not delete" in out and "delete it now in the web UI" in out and _svc() in eve.users
+
+
+def test_a_narrower_read_back_is_reported_and_left_in_place(lab, capsys) -> None:
+    eve, _, _ = lab
+    eve.stored_as = {"editor": "user"}
+    assert _ensure() == 1
+    out = capsys.readouterr().out
+    assert _svc() in eve.users and not [w for w in _user_writes(eve) if w[0] == "DELETE"]
+    assert "not editor" in out
+
+
+@pytest.mark.parametrize("current", ["Editor", "1", 2, "superuser"])
+def test_a_current_role_the_table_does_not_know_is_never_put(lab, capsys, current: object) -> None:
+    eve, _, _ = lab
+    _existing(eve, current)
+    assert _ensure() == 1
+    out = capsys.readouterr().out
+    assert repr(current) in out and "eve/design-lab.yaml" in out
+    assert not _user_writes(eve) and eve.users[_svc()]["role"] == current
+
+
+def test_a_session_role_the_table_does_not_know_is_never_put(lab, capsys) -> None:
+    eve, vault, _ = lab
+    password = "VaultTestOnly0123456789abcdefABCD"
+    vault.data, vault.version = {"username": _svc(), "password": password}, 1
+    _existing(eve, "2", password)
+    eve.admin_view_role = "editor"
+    assert _ensure() == 1
+    out = capsys.readouterr().out
+    assert "session '2'" in out and not _user_writes(eve)
+
+
+def test_a_hard_coded_admin_view_fails_safe_until_the_read_back_drops_it(lab, monkeypatch) -> None:
+    eve, _, _ = lab
+    eve.admin_view_role = "admin"  # EVE-NG's 2016 source: admin's GET /api/users/<name> says admin for everyone
+    assert _ensure() == 1 and _svc() not in eve.users, "the admin view is believed until the table says otherwise"
+    monkeypatch.setattr(acct, "READBACK", ("session",))
+    assert _ensure() == 0 and eve.users[_svc()]["role"] == "editor"
+
+
+def test_a_corrected_table_is_all_a_different_encoding_needs(lab, monkeypatch) -> None:
+    eve, _, _ = lab
+    eve.list_roles = {"0": "Administrator", "1": "Editor", "2": "User"}
+    monkeypatch.setattr(acct, "ROLES", [{"name": "user", "api": 2, "label": "User"},
+                                        {"name": "editor", "api": 1, "label": "Editor"},
+                                        {"name": "admin", "api": 0, "label": "Administrator"}])
+    assert _ensure() == 0
+    assert eve.users[_svc()]["role"] == 1 and next(c for c in eve.calls if c[1] == "POST" and c[2] == "/users")[3]["role"] == 1
+
+
 # --- probe ------------------------------------------------------------------------------------------------------------
 
 
@@ -253,7 +397,9 @@ def test_the_pod_is_the_lowest_free_one() -> None:
     ("DELETE", "/labs/skills-lab.unl"),
     ("POST", "/labs"),
     ("PUT", "/users/svc-design-lab"),
+    ("DELETE", "/users/svc-design-lab"),
     ("GET", "/users/"),
+    ("GET", "/list/roles/admin"),
 ])
 def test_the_probe_refuses_anything_but_its_reads_before_sending(lab, method: str, path: str) -> None:
     eve, _, events = lab
@@ -276,7 +422,21 @@ def test_the_probe_only_reads_and_reports_what_the_account_sees(lab, capsys) -> 
            "not visible (0 of 2)" in out
     assert "/skills-lab.unl" in out and "cannot tell (no node is running as admin)" in out
     assert "(b) stop or edit: not attempted by this probe" in out
+    assert "own session (GET /api/auth) says 'editor' (editor); admin's view (GET /api/users/svc-design-lab) says " \
+           "'editor' (editor)" in out
+    assert "role encoding (GET /api/list/roles): {'admin': 'Administrator', 'editor': 'Editor', 'user': 'User'}; " \
+           "eve/design-lab.yaml matches it" in out
     assert eve.passwords[_svc()] not in out and ADMIN_PW not in out
+
+
+def test_the_probe_shows_a_role_the_two_views_disagree_on(lab, capsys) -> None:
+    eve, _, _ = lab
+    assert _ensure() == 0
+    eve.admin_view_role, eve.list_roles = "admin", {"1": "Editor"}
+    assert acct.probe("eve.test", "admin", ADMIN_PW) == 0
+    out = capsys.readouterr().out
+    assert "says 'editor' (editor); admin's view (GET /api/users/svc-design-lab) says 'admin' (admin)" in out
+    assert "eve/design-lab.yaml does not match it" in out
 
 
 def test_the_probe_reports_running_nodes_it_can_see(lab, capsys) -> None:

@@ -15,6 +15,19 @@ account:
   password_length: 32
   # EVE-NG gives each user a POD number (console ports derive from it); the script takes the lowest free one here
   pod_range: [1, 127]
+# EVE-NG's role values on its users API, least privilege first (ADR 0093, amendment 2026-12-01). `api` is the value
+# ensure sends and a read-back must show; `label` is the name GET /api/list/roles (and the web UI's User management
+# form) gives it. The rows are EVE-NG's API how-to (list/roles: admin, editor, user). This table is the one place to
+# correct them: ensure compares it with /api/list/roles before it writes anything, refuses to PUT a user whose role is
+# not in it, and deletes an account it has just written whose role reads back broader than account.role, or unknown.
+roles:
+  - {name: user, api: user, label: User}
+  - {name: editor, api: editor, label: Editor}
+  - {name: admin, api: admin, label: Administrator}
+# Where ensure reads the account's role back; every view must show account.role. session: the account's own
+# GET /api/auth, the role EVE-NG enforces. admin_view: admin's GET /api/users/<name>, which in EVE-NG's 2016 source
+# reports "admin" for every user whatever is stored. Drop admin_view only if the probe shows that here.
+role_readback: [session, admin_view]
 vault:
   path: design-lab/_platform/eve # under vault.kv_mount: {username, password}; design-lab reads it (ADR 0092)
 # the labs design-lab must never change: their paths come from the topologies that own them

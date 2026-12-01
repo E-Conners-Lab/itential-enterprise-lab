@@ -1,6 +1,7 @@
 # 0093 — design-lab has its own EVE-NG account, and what it can touch is measured
 
-- **Status:** proposed (applied when the owner runs the steps below; V-06 (b) is an owner check)
+- **Status:** proposed (applied when the owner runs the steps below; V-06 (b) is an owner check); amended
+  2026-12-01 (the role encoding and its fail-safe, below)
 - **Date:** 2026-12-01
 - **Related:** ADR 0084 (the skills lab, the second lab on EVE-NG), ADR 0091 (design-lab's management range), ADR 0092
   (design-lab's Vault subtree, where this account's password lives)
@@ -85,7 +86,7 @@ make eve-design-lab-probe
 ```
 
 Run `make vault-login` in your own terminal. Expected: "proven: svc-design-lab logs in with the password in Vault and
-has role editor", then the probe's lines. Paste the probe's lines into design-lab's `reports/p0-gate.md` (V-06 (a) and
+reads back as editor", then the probe's lines. Paste the probe's lines into design-lab's `reports/p0-gate.md` (V-06 (a) and
 the read half of (b)). Nothing here starts, stops or edits a lab.
 
 **The owner's V-06 (b) check (only with your go, scratch lab only, never `/enterprise.unl`):**
@@ -101,3 +102,55 @@ the read half of (b)). Nothing here starts, stops or edits a lab.
      run a second copy of the node on the shared management network.
 4. Record the answers in design-lab's `reports/p0-gate.md`. If anything is editable, design-lab's W-5 waiver and deny
    rules apply before its first live deploy. Restart the scratch lab with its own tooling if you want it back.
+
+## Amendment 2026-12-01 — the role goes through a table, and a broader role never stays behind
+
+**What happened.** The owner's first `make eve-design-lab-account` sent `"role": "editor"` in `POST /api/users`. The
+read-back then answered `svc-design-lab has role 'admin', not 'editor'` and the run stopped, with the account left in
+place and a re-run that would have PUT the same value.
+
+**What the sources say** (read 2026-12-01; nothing was sent to this EVE-NG):
+
+- EVE-NG's API how-to lists the roles with `GET /api/list/roles`: `{"admin": "Administrator", "editor": "Editor",
+  "user": "User"}`. Its `POST /api/users` and `PUT /api/users/<name>` examples send the key (`"role": "user"`).
+- EVE-NG's 2016 source (a public copy of `api.php` and its users module) stores the role as sent, unchecked. Its
+  `GET /api/users/<name>` and `GET /api/users/` select the literal `"admin"` as every user's role. `GET /api/auth`
+  answers from the session, with the stored role that the permission checks use.
+
+So the run has two explanations, and admin's view alone cannot tell them apart. (1) This EVE-NG Pro encodes roles
+differently and stored admin. (2) The account is an editor, and admin's view says admin for everyone.
+
+**Decision.**
+
+1. **A roles table in `eve/design-lab.yaml`**, least privilege first: `name`, the `api` value sent and read back, and
+   the `label` the web UI shows. Its rows are the how-to's. It is the one place to correct the encoding. Before writing
+   anything (Vault included), `ensure` compares it with `GET /api/list/roles`; a mismatch stops the run and prints both.
+   If EVE-NG does not answer that call, the read-back alone decides.
+2. **Two read-back views (`role_readback`):** `session` (the account's own `GET /api/auth`, the role EVE-NG enforces)
+   and `admin_view` (admin's `GET /api/users/<name>`). Every view must map to `editor`. A value the table lacks, or a
+   view that cannot be read, counts as unknown, and unknown ranks as broadest.
+3. **No PUT on a role the table does not know.** If a read-back value of an existing account is not in the table, the
+   run changes nothing, prints the value and asks for the table to be corrected.
+4. **The fail-safe deletes.** After a create or PUT, a role that reads back broader than `editor`, or unknown, means the
+   account is deleted, and the run then checks that it is gone and cannot log in. Demoting would need a PUT with the
+   encoding that just failed. The account holds no labs, and its password stays in Vault for the next run. If EVE-NG
+   refuses the delete, the run says to delete the account in the web UI now. A narrower role (`user`) is reported and
+   left in place, since it grants less than intended.
+5. **The probe prints both views and the encoding**, read only (`GET /api/list/roles` joins its allowlist). That is how
+   to tell (1) from (2) without changing anything.
+
+**Owner steps for the account the 2026-12-01 run left** (from the Mac Mini that holds `.env`, NordVPN off; nothing
+starts, stops or edits a lab):
+
+1. `make eve-design-lab-probe`. It works now, because the account logs in with the Vault password. Read its `role:` and
+   `role encoding` lines.
+2. If the session says `'editor'` and only admin's view says `'admin'`, it is case (2). Remove `admin_view` from
+   `role_readback` in a one-line PR; the account needs no change.
+3. Otherwise it is case (1). Set the role to Editor in the web UI (Management -> User management), run the probe again,
+   and correct the roles table from its `role:` and `role encoding` lines. Then `make eve-design-lab-account`: with the
+   table right, it reads `editor` back and changes nothing.
+4. Until step 1 is done, assume `svc-design-lab` may be an admin. Its password is only in Vault.
+
+`tests/test_design_lab_eve_account.py` covers each rule against a fake EVE-NG: the owner's run, a PUT that reads back
+broader, a refused delete, a narrower role, unmapped values in either view, a hard-coded admin view, and a corrected
+numeric table.
