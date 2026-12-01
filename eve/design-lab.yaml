@@ -3,30 +3,37 @@
 # only, what it can see of the labs it must never change (design-lab's V-06 gate). tests/test_design_lab_eve_account.py
 # holds these values.
 schemaVersion: 1
+# This EVE-NG's licence decides which roles exist (the owner's web UI, 2026-12-01). EVE-NG Professional offers only
+# Administrator, and its base licence allows 2 concurrent admin sessions. Editor, User and the per-folder lock come with
+# the Learning Centre edition or purchased role licences; add the role here when one is bought.
+licence:
+  edition: professional
+  roles: [admin]
+  admin_sessions: 2
 account:
   username: svc-design-lab
   name: design-lab service account (ADR 0093)
-  # EVE-NG Pro has three roles: admin, editor, user. `user` cannot create or edit labs, so `editor` is the least role
-  # that can create, start, stop and delete design-lab's labs. What an editor can do to labs outside its folder is
-  # what the probe and the owner's V-06 check measure.
-  role: editor
+  # The owner's decision (2026-12-01, ADR 0093 amendment): admin, the only role licence.roles offers. EVE-NG therefore
+  # cannot scope the account; design-lab's path guard and its waiver W-5 carry the scoping. With a role licence, editor
+  # is the least role that creates, starts, stops and deletes labs (user cannot create one).
+  role: admin
   # design-lab's labs live here (its spec 05: /design-lab/dsn-<id>.unl); the account script creates the folder
   folder: /design-lab
   password_length: 32
   # EVE-NG gives each user a POD number (console ports derive from it); the script takes the lowest free one here
   pod_range: [1, 127]
-# EVE-NG's role values on its users API, least privilege first (ADR 0093, amendment 2026-12-01). `api` is the value
-# ensure sends and a read-back must show; `label` is the name GET /api/list/roles (and the web UI's User management
-# form) gives it. The rows are EVE-NG's API how-to (list/roles: admin, editor, user). This table is the one place to
-# correct them: ensure compares it with /api/list/roles before it writes anything, refuses to PUT a user whose role is
-# not in it, and deletes an account it has just written whose role reads back broader than account.role, or unknown.
+# EVE-NG's role values on its users API, least privilege first. `api` is the value ensure sends and a read-back must
+# show; `label` is the name GET /api/list/roles (and the web UI's User management form) gives it. The rows are EVE-NG's
+# API how-to. This table is the one place to correct them: before it writes to EVE-NG, ensure checks that
+# /api/list/roles has the account's value. It never PUTs a user whose role reads back as a value missing here, and it
+# deletes an account it has just written whose role reads back as anything but account.role.
 roles:
   - {name: user, api: user, label: User}
   - {name: editor, api: editor, label: Editor}
   - {name: admin, api: admin, label: Administrator}
 # Where ensure reads the account's role back; every view must show account.role. session: the account's own
 # GET /api/auth, the role EVE-NG enforces. admin_view: admin's GET /api/users/<name>, which in EVE-NG's 2016 source
-# reports "admin" for every user whatever is stored. Drop admin_view only if the probe shows that here.
+# reports "admin" for every user whatever is stored.
 role_readback: [session, admin_view]
 vault:
   path: design-lab/_platform/eve # under vault.kv_mount: {username, password}; design-lab reads it (ADR 0092)
