@@ -9,7 +9,9 @@ the test number (the dev tier's, deleted with it by ADR 0089) is never selected 
 selection without running anything.
 
 Tests that need a live AWS deployment are opt-in (PID S13): `test-13a-aws-vpn.sh` (production, ADR 0070) does
-nothing unless `AWS_VPN=1`. That is the only skip, and it depends on the flag, never on whether a target answers.
+nothing unless `AWS_VPN=1`, and neither do the AWS VPN agent checks of `test-06-flowai.sh` (S4d.5l-o: cloud-status,
+tunnel-diagnostics and their twins), which print `SKIP` with the reason. Those are the only skips, and they depend on
+the flag, never on whether a target answers: with `AWS_VPN=1` and nothing deployed, they fail.
 
 Rules (from the kickoff brief):
 - A test proves **integration**, not liveness. "NetBox returns the reserved IP",

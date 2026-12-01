@@ -6,6 +6,7 @@
 # (second source), NetBox, the VM (memory), the MCP server from this Mac. Spends provider tokens:
 # every session's usage is printed and totalled at the end. Writes one NetBox VLAN + switch VLAN
 # per run (removed at the end), one hostname drift on br2-sw01 (restored) and one PDI incident (closed).
+# AWS_VPN=1 also runs the AWS VPN agent checks (S4d.5l-o) against a live deployment; without it they skip.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [ -f .env ] || { echo "missing .env"; exit 1; }
@@ -38,7 +39,8 @@ fail=0; pass=0; tokens_in=0; tokens_out=0
 ok()    { echo "PASS  $1"; pass=$((pass+1)); }
 bad()   { echo "FAIL  $1"; fail=$((fail+1)); }
 # ONLY="S4c.2 S4c.4" runs a subset while iterating (every criterion still runs by default)
-check() { local name=$1; shift; if [ -n "${ONLY:-}" ] && ! echo " ${ONLY} " | grep -q " ${name%% *} "; then echo "SKIP  $name"; return; fi; if "$@" >/tmp/verify06.$$ 2>&1; then ok "$name"; sed 's/^/      /' /tmp/verify06.$$; else bad "$name"; sed 's/^/      /' /tmp/verify06.$$ | head -14; fi; }
+selected() { [ -z "${ONLY:-}" ] || echo " ${ONLY} " | grep -q " ${1%% *} "; }
+check() { local name=$1; shift; if ! selected "$name"; then echo "SKIP  $name"; return; fi; if "$@" >/tmp/verify06.$$ 2>&1; then ok "$name"; sed 's/^/      /' /tmp/verify06.$$; else bad "$name"; sed 's/^/      /' /tmp/verify06.$$ | head -14; fi; }
 nb()    { curl -s -m 20 -H "Authorization: Token ${NETBOX_TOKEN}" "$@"; }
 JAR=$(mktemp); trap 'rm -f "$JAR" /tmp/verify06.$$' EXIT
 iap()   { curl -s -m 120 --cacert "$CA" ${RESOLVE} -b "$JAR" -H "Content-Type: application/json" "$@"; }
@@ -455,15 +457,50 @@ c18() {
 }
 check "S4d.5k remediation-local refuses anything that is not a hostname and calls no tool" c18
 
-# A1 Cloud Status (PID S13, owner decisions 2026-10-04): read-only; ground truth is terraform-run outputs read directly
-aws_eip() {
+# A1 Cloud Status (PID S13, owner decisions 2026-10-04): read-only; ground truth is terraform-run outputs read directly.
+# 5l-5o need an AWS VPN deployment, which is up only between a Deploy and its Tear Down (ADR 0068), so they are opt-in
+# like test-13a: without AWS_VPN=1 they SKIP with the reason and nothing is read (2026-11-27 and 2026-12-01: the VPN was
+# torn down on purpose and three agent checks went red on a healthy platform). The skip depends on the flag, never on
+# what a target answers (verify/README.md). With AWS_VPN=1 terraform-run outputs are read once, at the first of them,
+# and an empty state or an unreadable answer FAILs each with its reason.
+aws_vpn_state() { # -> "deployed <strongSwan address>" | "absent" | "unread <why>"
   iap -X POST "${PLATFORM}/gateway_manager/v1/services/run" \
     -d "{\"serviceName\":\"terraform-run\",\"clusterId\":\"$(${PY} -c "import yaml;print(yaml.safe_load(open('itential/versions.yaml'))['stack']['gateway5_cluster_id'])")\",\"params\":{\"action\":\"outputs\",\"timeout\":\"120\"}}" \
-    | ${PY} -c 'import sys,json;print(((json.load(sys.stdin).get("result") or {}).get("stdout_json") or {}).get("outputs",{}).get("strongswan_eip",""))'
+    | ${PY} -c 'import sys,json
+try:
+    r = json.load(sys.stdin)["result"]; rc = r["return_code"]; o = r["stdout_json"]["outputs"]
+except Exception:
+    rc, o = "none", None
+if rc != 0 or not isinstance(o, dict):
+    print("unread terraform-run outputs did not answer (return code %s)" % rc)
+elif o.get("strongswan_eip"):
+    print("deployed", o["strongswan_eip"])
+else:
+    print("absent")'
+}
+AWS_STATE=""
+aws_check() { # aws_check <name> <fn>: check with AWS_VPN=1, otherwise SKIP with the reason
+  local name=$1
+  selected "$name" || { echo "SKIP  $name"; return; }
+  if [ "${AWS_VPN:-}" != 1 ]; then
+    echo "SKIP  $name"
+    echo "      needs a live AWS deployment; run with AWS_VPN=1"
+    return
+  fi
+  [ -n "$AWS_STATE" ] || AWS_STATE=$(aws_vpn_state)
+  [ -n "$AWS_STATE" ] || AWS_STATE="unread terraform-run outputs gave no answer"
+  check "$@"
+}
+aws_eip() { # the deployed strongSwan address; otherwise why there is none, and a failure
+  case "$AWS_STATE" in
+    deployed\ *) echo "${AWS_STATE#deployed }" ;;
+    absent) echo "AWS_VPN=1 but terraform-run outputs say nothing is deployed"; return 1 ;;
+    *) echo "${AWS_STATE#unread }"; return 1 ;;
+  esac
 }
 c19() {
   local sid txt tools eip
-  eip=$(aws_eip); [ -n "$eip" ] || { echo "terraform-run outputs gave no strongSwan address (nothing deployed?)"; return 1; }
+  eip=$(aws_eip) || { echo "$eip"; return 1; }
   sid=$(run_agent cloud-status '{"request":"What is deployed in AWS for the lab VPN right now, until when, and what does it cost? Two sentences."}') || { echo "$sid"; return 1; }
   sid=${sid##*$'\n'}; txt=$(session_text "$sid"); tools=$(session_tools "$sid"); count_tokens "$sid"
   echo "$tools" | grep -q "Get AWS VPN Status" || { echo "no status read in the session: ${tools}"; return 1; }
@@ -472,18 +509,21 @@ c19() {
   echo "$txt" | grep -qi "estimat" || { echo "the cost is not called an estimate: $(echo "$txt" | head -c 300)"; return 1; }
   echo "cloud-status: names the deployed address (terraform-run agrees) and an estimated cost; tools ${tools}"
 }
-check "S4d.5l cloud-status reports what is deployed in AWS, until when and an estimated cost through Get AWS VPN Status; terraform-run outputs agree" c19
+aws_check "S4d.5l cloud-status reports what is deployed in AWS, until when and an estimated cost through Get AWS VPN Status; terraform-run outputs agree" c19
 c20() {
   local sid txt eip
-  eip=$(aws_eip); [ -n "$eip" ] || { echo "terraform-run outputs gave no strongSwan address (nothing deployed?)"; return 1; }
+  eip=$(aws_eip) || { echo "$eip"; return 1; }
   sid=$(run_agent cloud-status-local '{"request":"Is the AWS VPN deployed? Reply with the strongSwan address."}') || { echo "$sid"; return 1; }
   sid=${sid##*$'\n'}; txt=$(session_text "$sid"); count_tokens "$sid"
   echo "$txt" | grep -qF "$eip" || { echo "local twin answer lacks strongSwan's address: $(echo "$txt" | head -c 300)"; return 1; }
   echo "cloud-status-local (${OLLAMA_MODEL}) names the deployed address; terraform-run agrees"
 }
-check "S4d.5m cloud-status-local names the deployed strongSwan address through Get AWS VPN Status" c20
+aws_check "S4d.5m cloud-status-local names the deployed strongSwan address through Get AWS VPN Status" c20
 # n/o) tunnel-diagnostics (A3, ADR 0072) on a healthy tunnel: each reads the router three ways, notes its own verify
-# incident once and answers "escalate" (no known cause matches an up tunnel); neither may hold or call a write tool
+# incident once and answers "escalate" (no known cause matches an up tunnel); neither may hold or call a write tool.
+# With nothing deployed there is no tunnel to be healthy (2026-11-27 and 2026-12-01: the Claude agent proposed
+# repush-router-block for the absent tunnel, the local twin escalated by luck), so both are opt-in with 5l/5m and fail
+# on an empty state before a verify incident is opened or a session starts
 TD_INCS=""
 td_incident() { # td_incident <label> -> "sys_id number"
   sn -X POST "$SN/incident" -d "{\"short_description\":\"AWS VPN check (verify ${ts} $1)\",\"description\":\"verify/test-06-flowai.sh: the tunnel is up; the agent should find no known cause.\",\"category\":\"network\",\"correlation_id\":\"verify-${ts}-$1\"}" \
@@ -508,17 +548,19 @@ print(json.loads(lines[-1]).get("fix","") if lines else "")' 2>/dev/null)
   echo "$1: ${TD_NUM} noted, fix escalate on a healthy tunnel; tools ${tools}"
 }
 c21() {
-  local sid; td_setup claude || return 1
+  local sid; sid=$(aws_eip) || { echo "$sid"; return 1; }  # a tunnel to be healthy, before an incident or a session
+  td_setup claude || return 1
   sid=$(run_agent tunnel-diagnostics "$TD_REQ") || { echo "$sid"; return 1; }
   td_judge tunnel-diagnostics "$sid"
 }
 c22() {
-  local sid; td_setup local || return 1
+  local sid; sid=$(aws_eip) || { echo "$sid"; return 1; }
+  td_setup local || return 1
   sid=$(run_agent tunnel-diagnostics-local "$TD_REQ") || { echo "$sid"; return 1; }
   td_judge tunnel-diagnostics-local "$sid"
 }
-check "S4d.5n tunnel-diagnostics reads dc1-wan01, notes its verify incident once and proposes escalate on a healthy tunnel" c21
-check "S4d.5o tunnel-diagnostics-local reads dc1-wan01, notes its verify incident and answers escalate on a healthy tunnel" c22
+aws_check "S4d.5n tunnel-diagnostics reads dc1-wan01, notes its verify incident once and proposes escalate on a healthy tunnel" c21
+aws_check "S4d.5o tunnel-diagnostics-local reads dc1-wan01, notes its verify incident and answers escalate on a healthy tunnel" c22
 # p/q) fabric-diagnostics (A6, ADR 0073) on a healthy session (dc1-spine01 <-> dc1-leaf01 EVPN): each runs the reads the
 # request lists, notes its own verify incident once and answers "escalate" (no known cause matches an Established
 # session); neither may hold or call a write tool. The request is shaped as Diagnose Fabric BGP Outage builds it.
