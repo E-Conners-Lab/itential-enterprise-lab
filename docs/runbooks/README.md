@@ -19,9 +19,9 @@ you read.
 | 06 | [Platform applications](06-platform-applications.md) | Golden Config, compliance, MOP, Lifecycle Manager, Integration Models, FlowAI agents |
 | 07 | [Observability](07-observability.md) | Prometheus, Grafana, Loki, gNMIc, and the official Itential dashboard (Zabbix removed, ADR 0071) |
 | 08 | [Production HA and migration](08-production-ha2-and-migration.md) | The eleven-VM HA environment, the replay, the cut-over, retiring the dev stack |
-| 09 | [The Copilot dev stack and Containerlab](09-copilot-dev-stack-and-containerlab.md) | A sandbox Platform for an AI assistant, a four-node C8000v/vEOS topology, and the proof that production is untouched |
+| 09 | [The Copilot dev stack and Containerlab](09-copilot-dev-stack-and-containerlab.md) | *Retired 2026-11-30 (ADR 0089), kept as the record:* a sandbox Platform for an AI assistant, a four-node C8000v/vEOS topology, and the proof that production is untouched |
 | 10 | [The Cisco NX-OS asset pack](10-cisco-nxos-assets.md) | The upstream NX-OS assets converted to the Cisco IOS shape, three golden configs, and NetBox driving an Itential inventory |
-| 11 | [Upgrading the Platform and the Gateway](11-platform-and-gateway-upgrade.md) | A release bump pushed through the pins, the plays and the verifies: dev first, production second, a rollback that is real |
+| 11 | [Upgrading the Platform and the Gateway](11-platform-and-gateway-upgrade.md) | A release bump pushed through the pins, the plays and the verifies on production (dev went first until ADR 0089), a rollback that is real |
 
 ## Chapters 00-04 and 07 need no commercial licence
 

@@ -1,5 +1,10 @@
 # 09 — The Copilot dev stack and its Containerlab topology
 
+> **Retired 2026-11-30 ([ADR 0089](../adr/0089-the-dev-stack-is-retired-and-production-is-the-only-platform.md)).**
+> Production is the only Platform. `itential-dev` and `clab` were deleted on 2026-12-01 with their tofu modules, every
+> dev Make target refuses, and the dev verifies and their target, verify-dev, were deleted. This chapter stays as the
+> record of how the sandbox was built and what it taught, until the PR that removes the rest of the recipe.
+
 A sandbox for building Itential automation with an AI assistant (GitHub Copilot in VS Code with the Itential
 builder skills), kept apart from production by design. Two VMs:
 
@@ -80,7 +85,7 @@ its two prerequisites. The full order:
 | 12 | `images/fetch.sh itential`, `images/fetch.sh itential-load` | The Platform, Gateway and MCP images |
 | 13 | `ansible/playbooks/itential.yml` with the dev overlay | The stack, LDAP, the gateway cluster, the inventory of the four clab nodes, and **svc-copilot** in the `copilot-builders` group |
 | 14 | `itential.yml`, `ansible/playbooks/platform.yml`, `ansible/playbooks/flowai.yml` with the dev overlay | Workflows, Golden Config, MOP, LCM, the `ollama-mac` model profile and the `-local` agents |
-| 15 | `make verify-dev` | The full clab verify and the dev Copilot verify |
+| 15 | `verify-dev` (deleted by ADR 0089) | The full clab verify and the dev Copilot verify |
 
 Every step is idempotent. A re-run skips the clab deploy when nothing changed, so a green re-run takes about
 20 minutes, most of it the Platform plays. The first build's end-to-end time was not measured cleanly (it
@@ -94,7 +99,7 @@ To let the assistant **read and document** production, `make copilot-prod` creat
 the only step in this chapter that writes to production, so run it on its own, then:
 
 ```
-PROD=1 verify/test-05b-dev-copilot.sh
+PROD=1 verify/test-05b-dev-copilot.sh     # deleted by ADR 0089: S12.7/S12.8 ran only after its dev half
 make prod-snapshot MODE=compare ALLOW=<allowlist>
 ```
 
@@ -119,13 +124,13 @@ S12.8 derives the allowlist from the role oracle; the compare must show only the
 
 ## Verification
 
-Two scripts, both outside `make verify`, so a torn-down sandbox never turns the production suite red:
+Two scripts, both outside `make verify`, so a torn-down sandbox never turned the production suite red. Both were deleted with the dev tier (ADR 0089); the tables record what they proved:
 
 ```
-make verify-dev
+make verify-dev        # deleted by ADR 0089
 ```
 
-`verify/test-12a-clab-dev.sh`, the Containerlab topology:
+test-12a-clab-dev.sh, the Containerlab topology:
 
 | Criterion | What a PASS means |
 |---|---|
@@ -137,7 +142,7 @@ make verify-dev
 | S10.11 | VLANs 10 and 20 are active on both switches and allowed on the trunk |
 | S10.12 | `oob-gw` and `itential-dev` route the clab prefix; the allowlist equals the oracle and drops everyone else; clab RAM is under its budget line |
 
-`verify/test-05b-dev-copilot.sh`, the dev Platform and the service account:
+test-05b-dev-copilot.sh, the dev Platform and the service account:
 
 | Criterion | What a PASS means |
 |---|---|
@@ -157,7 +162,7 @@ make verify-dev
 
 ## Handing over to VS Code
 
-The server side is complete when `make verify-dev` is green. The workstation side uses the Itential Copilot
+The server side was complete when verify-dev was green. The workstation side uses the Itential Copilot
 plugin with **password login as `svc-copilot`**. Measured against the dev stack on 2026-09-17:
 
 | Login | Token | Accepted as | Rejected as |
@@ -250,7 +255,7 @@ than that fix.
 
 **`make clab-dev` fails S10.7 or S10.12 because `itential-dev` does not answer.** The clab build runs before
 the dev VM exists. The Makefile runs that verify with `CLAB_DEV_ONLY=1`, which defers the `itential-dev`
-half to `make verify-dev`. Deferral is opt-in and never depends on whether the VM happens to answer.
+half to verify-dev. Deferral is opt-in and never depends on whether the VM happens to answer.
 
 **`REMOTE HOST IDENTIFICATION HAS CHANGED` for the dev VM.** It was rebuilt at an address that existed
 before. Verify the new fingerprint out of band (from `oob-gw` and from the console), then

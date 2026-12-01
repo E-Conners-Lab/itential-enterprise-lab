@@ -20,7 +20,6 @@ MANIFEST = ROOT / "docs" / "image-manifest.md"
 BUDGET = ROOT / "docs" / "resource-budget.md"
 IPAM = ROOT / "topology" / "ipam.yaml"
 IP_PLAN = ROOT / "docs" / "ip-plan.md"
-TOFU_VARS = ROOT / "tofu" / "itential" / "variables.tf"
 COMPOSE = ROOT / "itential" / "docker-compose.yml"
 OVERRIDE = ROOT / "itential" / "compose.override.yml"
 WORKFLOWS = ROOT / "itential" / "workflows"
@@ -158,17 +157,13 @@ def _budget_vm_rows() -> dict[str, tuple[int, int, int]]:
     return rows
 
 
-def test_the_dev_stack_vm_is_back_in_the_budget(versions: dict) -> None:
-    """S11.8 deleted VM 205 on 2026-09-10 (ADR 0053); ADR 0063 brings it back as `itential-dev`, the Copilot
-    sandbox, so it counts against the host again - under the new name only. A row called `itential` would
-    mean the production service name had been handed back to the sandbox."""
+def test_the_dev_stack_vms_are_out_of_the_budget(versions: dict) -> None:
+    """S11.8 deleted VM 205 on 2026-09-10 (ADR 0053); ADR 0063 brought it back as `itential-dev`, with `clab`; both
+    were deleted on 2026-12-01 (ADR 0089), so neither counts against the host. A row called `itential` would mean the
+    production service name had been handed to a VM."""
     rows = _budget_vm_rows()
-    vm = versions["vm"]
-    assert vm["name"] == "itential-dev", "the dev stack never takes the production name `itential` (ADR 0063)"
-    assert "itential-dev" in rows, "VM 205 returned by ADR 0063 must count against the host"
-    assert rows["itential-dev"] == (vm["cores"], vm["memory_mb"] // 1024, vm["disk_gb"]) == (8, 24, 160), (
-        f"budget {rows['itential-dev']} vs versions.yaml {vm}"
-    )
+    assert versions["vm"]["name"] == "itential-dev", "the dev stack never took the production name `itential` (ADR 0063)"
+    assert "itential-dev" not in rows and "clab" not in rows, "VMs 205 and 230 were deleted (ADR 0089)"
     assert "itential" not in rows, "the name `itential` belongs to production's load balancer since S11"
     assert "~~205" not in BUDGET.read_text(), "the struck-through retirement row is replaced, not duplicated"
     assert "iag" not in rows, "budget still lists the separate iag VM (both gateways are containers on one VM)"
@@ -208,36 +203,13 @@ def test_budget_ceilings_are_the_owner_approved_ones() -> None:
     assert "**thin allocation <= 1.5 TB;" in text, "section 1 must state the 1.5 TB thin allocation ceiling"
 
 
-def test_tofu_module_matches_versions(versions: dict) -> None:
-    assert TOFU_VARS.exists(), f"{TOFU_VARS} missing"
-    tf = TOFU_VARS.read_text()
-    vm = versions["vm"]
-    for key in ("vm_id", "cores", "memory_mb", "disk_gb"):
-        m = re.search(rf"{key}\s*=\s*(\d+)", tf)
-        assert m and int(m.group(1)) == vm[key], f"tofu {key}: {m.group(1) if m else None} vs versions.yaml {vm[key]}"
-    assert f'"{vm["ip"]}/24"' in tf
-    # ADR 0063: the name is read from the variable, never a literal, so the VM cannot come back as `itential`
-    m = re.search(r'\bname\s*=\s*"([a-z0-9-]+)"', tf)
-    assert m and m.group(1) == vm["name"], f"tofu variables name {m.group(1) if m else None} vs versions.yaml {vm['name']}"
-    main = (TOFU_VARS.parent / "itential.tf").read_text()
-    assert re.search(r"^\s*name\s*=\s*var\.vm\.name\s*$", main, re.M), "tofu/itential/itential.tf must set name = var.vm.name"
-
-
-def test_netbox_registers_the_dev_stack(versions: dict) -> None:
-    """ADR 0063 brings VM 205 back as `itential-dev`, so netbox-vms.yml lists it again - it is the source of
-    the `itential-host` group the dev plays target. It must never list `itential` or `iag`, and the play keeps
-    pruning what it stops listing (the S11.8 contract, ADR 0053)."""
+def test_netbox_no_longer_registers_the_dev_stack() -> None:
+    """ADR 0063 brought VM 205 back as `itential-dev`; ADR 0089 deleted it (2026-12-01), so netbox-vms.yml stops
+    listing it and the play's prune deletes its NetBox record. It never lists `itential` or `iag` either, and the
+    play keeps pruning what it stops listing (the S11.8 contract, ADR 0053)."""
     text = NETBOX_VMS.read_text()
-    play = yaml.safe_load(text)
-    vms = play[0]["vars"]["vms"]
-    vm = versions["vm"]
-    dev = [v for v in vms if v["name"] == "itential-dev"]
-    assert len(dev) == 1, f"netbox-vms.yml must list itential-dev exactly once, found {len(dev)}"
-    dev = dev[0]
-    assert dev["role"] == "itential-host", "the dev plays reach the VM through the itential-host group"
-    assert dev["ips"] == [vm["ip"]] == ["10.100.0.65"]
-    assert (dev["vcpus"], dev["memory"], dev["disk"]) == (vm["cores"], vm["memory_mb"], vm["disk_gb"]), dev
-    assert not any(v["name"] in ("itential", "iag") for v in vms), "the production name and the dropped iag VM stay out"
+    vms = yaml.safe_load(text)[0]["vars"]["vms"]
+    assert not any(v["name"] in ("itential-dev", "clab", "itential", "iag") for v in vms), [v["name"] for v in vms]
     assert "Retired virtual machines deleted" in text, "the play must prune what it no longer lists"
 
 
@@ -254,11 +226,10 @@ def test_ipam_itential_alias_and_released_iag(versions: dict) -> None:
     dev = versions["dev"]
     assert "iag" not in by_name, "10.100.0.66 iag must be released (option 1, approved 2026-09-07)"
     assert not any("10.100.0.66" == r["address"] for r in rows)
-    dev_row = by_name.get("itential-dev")
-    assert dev_row, "10.100.0.65 itential-dev missing from topology/ipam.yaml (ADR 0063)"
-    assert dev_row["address"] == versions["vm"]["ip"] == "10.100.0.65"
-    assert dev_row["hostname"] == dev["hostname"] == versions["vm"]["name"]
-    assert dev_row.get("aliases") == [dev["mcp_alias"]] == ["mcp-dev"], dev_row.get("aliases")
+    # ADR 0089: VM 205 was deleted (2026-12-01), so .65 is released with both its names
+    assert versions["vm"]["ip"] == "10.100.0.65" and not any(r["address"] == "10.100.0.65" for r in rows)
+    names = {n for r in rows for n in (r["hostname"], *r.get("aliases", []))}
+    assert not {dev["hostname"], dev["mcp_alias"]} & names, "itential-dev and mcp-dev must not resolve any more"
     assert "itential" not in by_name, "`itential` is an alias of the load balancer, never a hostname"
     carriers = {r["hostname"] for r in rows if "itential" in r.get("aliases", [])}
     assert carriers == {"iap-lb"}, f"only iap-lb may carry the itential alias, found {carriers}"
@@ -288,8 +259,8 @@ def test_vendored_ldif_is_pinned(versions: dict) -> None:
 
 def test_ip_plan_markdown_agrees() -> None:
     text = IP_PLAN.read_text()
-    # ADR 0063: .65 is the dev stack again, under new names; the service name and the mcp alias stay on production
-    assert re.search(r"\| 10\.100\.0\.65 \| itential-dev \|.*mcp-dev", text), "ip-plan .65 row is itential-dev with mcp-dev"
+    # ADR 0089: .65 is released (it was itential-dev, ADR 0063); the service name and the mcp alias stay on production
+    assert re.search(r"\| 10\.100\.0\.65 \| \*\(released\)\* \|.*itential-dev", text), "ip-plan .65 row is released"
     assert re.search(r"\| 10\.100\.0\.71 \| iap-lb \|.*itential\.lab\.internal", text), "the .71 row carries the service name"
     assert re.search(r"\| 10\.100\.0\.81 \| tools-01 \|.*mcp", text), "the .81 row carries the mcp alias"
     assert re.search(r"\| 10\.100\.0\.66 \| \*\(reserved\)\*", text), "ip-plan .66 row must be reserved"

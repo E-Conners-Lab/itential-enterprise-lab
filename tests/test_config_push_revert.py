@@ -24,8 +24,9 @@ NAME = VERSIONS["workflows"]["config_push_revert"]
 WF = json.loads((ROOT / "itential" / "workflows" / "push-configuration-with-revert-timer.json").read_text())
 TARGETS = VERSIONS["revert_push"]["targets"]
 SERVICE = next(s for s in VERSIONS["terraform_run"]["edge_services"] if s["name"] == "config-push-revert")
+# dc1-wan01: clab-rtr1, the step-10 proof router, left revert_push.targets with the dev stack (ADR 0089)
 INPUTS = {
-    "device": "clab-rtr1",
+    "device": "dc1-wan01",
     "config": "ip access-list standard REVERT-PROBE\n remark probe\n\n",
     "reason": "step 10 part B",
     "revert_minutes": 5,
@@ -82,8 +83,8 @@ def test_the_card_shows_every_line_and_every_check_and_the_service_gets_the_same
     assert card["kept only if"] == ["BGP neighbour 10.1.0.1 Established (VRF WAN)", "ping 10.1.0.1 from Loopback0 at least 80%",
                                     "a fresh login to the router still works"]
     assert card["revert timer"] == "5 minutes" and card["reason"] == "step 10 part B"
-    assert json.loads(params["target_json"]) == {"name": "clab-rtr1", "mgmt_host": TARGETS["clab-rtr1"]["mgmt_host"]}
-    assert params["username"] == TARGETS["clab-rtr1"]["username"] and params["revert_minutes"] == "5"
+    assert json.loads(params["target_json"]) == {"name": "dc1-wan01", "mgmt_host": TARGETS["dc1-wan01"]["mgmt_host"]}
+    assert params["username"] == TARGETS["dc1-wan01"]["username"] and params["revert_minutes"] == "5"
     assert json.loads(params["checks_json"]) == INPUTS["checks"]
     assert "write memory" in card["saving"]
     # the check is asked about exactly what the push will send
@@ -155,9 +156,9 @@ def test_only_a_saved_change_reads_as_saved() -> None:
 def test_the_service_binds_exactly_its_routers_passwords() -> None:
     want = {f"LAB_EDGE_PASSWORD_{n.upper().replace('-', '_')}": t["password_alias"] for n, t in TARGETS.items()}
     assert {s["target"]: s["name"] for s in SERVICE["secrets"]} == want
-    # clab-rtr1 logs in as the device account; dc1-wan01 as the window's time-boxed account, its password only in the dev
-    # Vault, and the same account Hand Off will use (aws_vpn.targets)
-    assert TARGETS["clab-rtr1"]["password_alias"] == "lab-automation-password"
+    # dc1-wan01 logs in as the window's time-boxed account, the same account Hand Off uses (aws_vpn.targets); clab-rtr1
+    # and its device-account password left with the dev stack (ADR 0089)
+    assert "clab-rtr1" not in TARGETS
     assert TARGETS["dc1-wan01"]["username"] == VERSIONS["aws_vpn"]["targets"]["dc1-wan01"]["username"]
     assert TARGETS["dc1-wan01"]["mgmt_host"] == VERSIONS["aws_vpn"]["targets"]["dc1-wan01"]["target"]["mgmt_host"]
     path = VERSIONS["vault"]["edge_gateway_aliases"][TARGETS["dc1-wan01"]["password_alias"]]["path"]

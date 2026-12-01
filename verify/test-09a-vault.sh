@@ -3,7 +3,7 @@
 # the lab CA, refuses anyone without a token, and its two AppRoles read only their own paths from only their own hosts
 # (S8.2); since the cut-over (step 5) the Platform and the Gateway hold references, not credentials, and every device
 # and host still logs in with the password Vault holds (S8.3). The dev tier's full run, E14 and E15 included, is
-# verify/test-09a-vault-dev.sh. Intent: itential/versions.yaml (vault), topology/ipam.yaml.
+# verify/test-09a-vault-dev.sh (deleted with the dev tier, ADR 0089). Intent: itential/versions.yaml (vault), topology/ipam.yaml.
 #
 # Administrator checks need a Vault token: VAULT_ADMIN_TOKEN, else the owner's administrator login (make vault-login,
 # VAULT_ADMIN_FILE), else the root token in the init file (VAULT_INIT_FILE, until it is revoked). Without one they are

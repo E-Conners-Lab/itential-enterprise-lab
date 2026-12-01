@@ -26,7 +26,7 @@ home_lan:
     aliases: [ollama]
     dhcp_reservation: true
     description: "Ollama for every FlowAI local profile (ADR 0060)"
-  # ADR 0083: the machines that call production's MCP server (mcp.lab.internal on tools-01). Both are inside the
+  # ADR 0083: the machines that call production's MCP server (mcp.lab.internal on tools-01). All are inside the
   # router's DHCP pool, so each holds a router reservation, as inference_host does. tools-01 admits exactly these
   # (itential/ha2/versions.yaml tools.mcp_allow) and each has its own Vault AppRole bound to its address
   # (itential/versions.yaml vault.mcp_tokens): lose a reservation and the next device to lease the address would
@@ -34,6 +34,7 @@ home_lan:
   mcp_clients:
     - {hostname: mac-mini, address: 192.168.68.142, dhcp_reservation: true, description: "the Mac Mini, also inference_host"}
     - {hostname: laptop, address: 192.168.68.140, dhcp_reservation: true, description: "the laptop, reserved 2026-10-30"}
+    - {hostname: macbook-pro, address: 192.168.68.151, dhcp_reservation: true, description: "the MacBook Pro, enrolled 2026-11-30"}
 
 prefixes:
   - {prefix: 10.100.0.0/14, status: container, role: lab-supernet, description: "Everything this lab allocates (ADR 0003)"}
@@ -41,11 +42,15 @@ prefixes:
   - {prefix: 10.101.0.0/16, status: reserved, role: dc-inband, description: "DC1 in-band, detailed in phase 4"}
   - {prefix: 10.102.0.0/16, status: reserved, role: branch-inband, description: "Branch in-band, one /20 per branch, phase 4"}
   - {prefix: 10.103.0.0/16, status: reserved, role: wan-transit, description: "WAN / transit / loopbacks, phase 4"}
-  # ADR 0063: the Containerlab dev topology. Not 10.100.1.0/24, which ADR 0003 keeps for a second OOB VLAN.
-  # The mgmt /24 is routed via clab (static routes on oob-gw and itential-dev), so the Mac and the dev stack
-  # reach each node on its own address; the in-band /24 never leaves the clab host.
-  - {prefix: 10.100.2.0/24, status: active, role: clab-management, description: "Containerlab mgmt, routed via clab 10.100.0.224 (ADR 0063)"}
-  - {prefix: 10.100.3.0/24, status: reserved, role: clab-inband, description: "clab dev topology links and loopbacks, never routed off clab (ADR 0063)"}
+  # 10.100.2.0/24 (clab-management) and 10.100.3.0/24 (clab-inband) were the Containerlab dev topology's (ADR 0063)
+  # until VM 230 was deleted with the dev stack (ADR 0089, 2026-12-01): released, see released_prefixes below.
+
+# Prefixes the plan gave back. netbox-seed.yml deletes each from NetBox (the address prune does not reach prefixes),
+# oob-gw.yml removes any route it still holds for one, and tests/test_ipam.py keeps them out of `prefixes` and every
+# address out of them. 10.100.1.0/24 stays reserved for a second OOB VLAN (ADR 0003) and is never listed here.
+released_prefixes:
+  - {prefix: 10.100.2.0/24, was: clab-management, released: "2026-12-01", adr: "0089"}
+  - {prefix: 10.100.3.0/24, was: clab-inband, released: "2026-12-01", adr: "0089"}
 
 ranges:
   - {start: 10.100.0.32, end: 10.100.0.63, role: metallb-pool, status: reserved, description: "MetalLB L2 pool (phase 3)"}
@@ -74,10 +79,9 @@ addresses:
   - {address: 10.100.0.43, hostname: knowledge, placement: k3s-vip, phase: 15, status: reserved, description: "netops-knowledge MCP server, admits iag-01 only (ADR 0074)"}
   - {address: 10.100.0.64, hostname: netbox, placement: proxmox-vm, phase: 2, status: active, description: "VM 110 second NIC"}
   # aliases are extra A records for the same address (unbound on oob-gw renders them).
-  # 10.100.0.65 was released at S11.8 (2026-09-10, ADR 0053) and returns for the Copilot dev stack (ADR 0063)
-  # under new names only: `itential` and `mcp` stay aliases of production's iap-lb and tools-01, and
-  # tests/test_ipam.py fails if any name or alias appears twice.
-  - {address: 10.100.0.65, hostname: itential-dev, placement: proxmox-vm, phase: 5, status: reserved, aliases: [mcp-dev], description: "dev stack for Copilot prototyping (ADR 0063)"}
+  # 10.100.0.65 was released at S11.8 (2026-09-10, ADR 0053), returned as `itential-dev` (alias `mcp-dev`) for the
+  # Copilot dev stack (ADR 0063), and is released again: VM 205 was deleted with the dev stack (ADR 0089, 2026-12-01).
+  # netbox-seed.yml deletes the seeded reservation and oob-gw's unbound stops answering for both names.
   - {address: 10.100.0.67, hostname: nios, placement: proxmox-vm, phase: 13, status: reserved, description: "firewall track (ADR 0050)"}
   - {address: 10.100.0.68, hostname: ddi-fallback, placement: proxmox-vm, phase: 11, status: reserved}
   - {address: 10.100.0.70, hostname: panorama, placement: proxmox-vm, phase: 13, status: reserved}
@@ -118,5 +122,6 @@ addresses:
   - {address: 10.100.0.194, hostname: br2-pc01, placement: eve-endpoint, phase: 4, status: reserved}
   - {address: 10.100.0.195, hostname: br1-host01, placement: eve-endpoint, phase: 4, status: reserved}
   - {address: 10.100.0.196, hostname: br2-host01, placement: eve-endpoint, phase: 4, status: reserved}
-  - {address: 10.100.0.224, hostname: clab, placement: clab, phase: 12, status: reserved, description: "Containerlab host; gateway for 10.100.2.0/24 (ADR 0063)"}
+  # 10.100.0.224 was `clab`, the Containerlab host (ADR 0063), until VM 230 was deleted with the dev stack (ADR 0089,
+  # 2026-12-01): released; netbox-seed.yml deletes the seeded reservation and oob-gw's unbound stops answering for clab.
   - {address: 10.100.0.239, hostname: verify-scratch, placement: clab, phase: 2, status: reserved, description: "verify/ scratch VM only"}

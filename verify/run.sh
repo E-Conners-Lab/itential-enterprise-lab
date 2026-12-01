@@ -3,9 +3,9 @@
 # and fails if any test fails. No test found is itself a failure (fail loud).
 #
 # Dev-tier scripts are not selected (ADR 0063): a script with the word `dev` in its name after the test number
-# (`test-<n>-dev-*.sh` or `test-<n>-*-dev.sh`, e.g. test-05b-dev-copilot.sh, test-12a-clab-dev.sh) belongs to
-# `make verify-dev`, so a torn-down sandbox can never turn this suite red. `dev` must be a whole word:
-# test-NN-device.sh is still a production test.
+# (`test-<n>-dev-*.sh` or `test-<n>-*-dev.sh`) belonged to `make verify-dev`, so a torn-down sandbox could never
+# turn this suite red. ADR 0089 retired the dev tier and deleted those scripts; the rule stays so none can return
+# into make verify. `dev` must be a whole word: test-NN-device.sh is still a production test.
 #
 #   verify/run.sh          run the selection
 #   verify/run.sh --list   print the selection, one name per line, and run nothing
