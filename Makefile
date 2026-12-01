@@ -139,6 +139,16 @@ skills-lab-devices: ## Skills eval scratch lab: read accounts, NACM read rules, 
 skills-lab-down: ## Skills eval scratch lab: delete it from EVE-NG (the enterprise lab is refused by the builder)
 	$(load_env) .venv/bin/python eve/build.py --topology topology/skills-lab.yaml delete --yes
 
+# ADR 0093: the separate design-lab project's EVE-NG account (eve/design-lab.yaml). Its password lives only in
+# production's Vault (make vault-login first); ensure is idempotent and ROTATE=1 replaces the password. The probe is
+# read only (an allowlist of read endpoints, checked before anything is sent) and prints design-lab's V-06 evidence.
+.PHONY: eve-design-lab-account eve-design-lab-probe
+eve-design-lab-account: ## design-lab's EVE-NG account svc-design-lab and its folder; password made in memory, only in Vault (ROTATE=1 replaces it)
+	$(load_env) .venv/bin/python scripts/eve-design-lab-account.py ensure $(if $(ROTATE),--rotate,)
+
+eve-design-lab-probe: ## design-lab's V-06 gate, read only: what svc-design-lab sees of other users' labs and running nodes
+	$(load_env) .venv/bin/python scripts/eve-design-lab-account.py probe
+
 skills-lab-creds: ## Skills eval scratch lab: the eval credentials into DEST=<untracked .env outside this repo>, never printed
 	@test -n "$(DEST)" || { echo "usage: make skills-lab-creds DEST=<path to an untracked .env outside this repository>"; exit 2; }
 	$(load_env) .venv/bin/python scripts/skills-lab-device.py creds "$(DEST)"
@@ -200,6 +210,16 @@ vault-mcp-tokens: ## Production Vault, the MCP server's part only (ADR 0083): cl
 	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
 	$(load_env) if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then export VAULT_TOKEN=$$(tr -d '\n' < $(VAULT_ADMIN_FILE)); fi; \
 	  cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/vault-prod-config.yml --tags mcp-tokens
+	scripts/vault-prod.sh snapshot
+
+# ADR 0092: the separate design-lab project's Vault access - one policy over lab/design-lab/ (its _platform/ branch
+# read-only) and one AppRole per client Mac, proven from this Mac. Then each Mac the owner chooses is enrolled with
+# design-lab-enrol (on that Mac) or design-lab-wrap + scripts/design-lab-client.sh unwrap (the MCP pattern, ADR 0083).
+.PHONY: vault-design-lab design-lab-enrol design-lab-wrap design-lab-revoke design-lab-check
+vault-design-lab: ## Production Vault, design-lab's part only (ADR 0092): its policy and one AppRole per client Mac, proven from here
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	$(load_env) if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then export VAULT_TOKEN=$$(tr -d '\n' < $(VAULT_ADMIN_FILE)); fi; \
+	  cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/vault-prod-config.yml --tags design-lab
 	scripts/vault-prod.sh snapshot
 
 vault-mcp-setup: ## Production Vault, ONCE (ADR 0083 amendment 2026-10-31): the MCP part plus a temporary setup role that writes the identity provider, then is removed
@@ -275,6 +295,21 @@ mcp-wrap: ## MCP login, in YOUR terminal: a single-use wrapping token for machin
 mcp-revoke: ## MCP login: destroy every secret ID of machine NAME, which then cannot log in (needs make vault-login)
 	@test -n "$(NAME)" || { echo "usage: make mcp-revoke NAME=<hostname in home_lan.mcp_clients>"; exit 1; }
 	scripts/mcp-client.sh revoke $(NAME)
+
+design-lab-enrol: ## design-lab's Vault login, on machine NAME itself: a new secret ID into this Keychain, older ones destroyed (needs make vault-login)
+	@test -n "$(NAME)" || { echo "usage: make design-lab-enrol NAME=<hostname in vault.design_lab.clients>"; exit 1; }
+	scripts/design-lab-client.sh enrol $(NAME)
+
+design-lab-wrap: ## design-lab's Vault login, in YOUR terminal: a single-use wrapping token for machine NAME; unwrap it there
+	@test -n "$(NAME)" || { echo "usage: make design-lab-wrap NAME=<hostname in vault.design_lab.clients>"; exit 1; }
+	scripts/design-lab-client.sh wrap $(NAME)
+
+design-lab-revoke: ## design-lab's Vault login: destroy every secret ID of machine NAME, which then cannot log in (needs make vault-login)
+	@test -n "$(NAME)" || { echo "usage: make design-lab-revoke NAME=<hostname in vault.design_lab.clients>"; exit 1; }
+	scripts/design-lab-client.sh revoke $(NAME)
+
+design-lab-check: ## design-lab's Vault login from this machine: log in and show its policies, lifetime and paths (never a secret)
+	scripts/design-lab-client.sh check
 
 mcp-check: ## MCP login from this machine: take a token and show its issuer, audience and lifetime (never the token)
 	scripts/mcp-client.sh check

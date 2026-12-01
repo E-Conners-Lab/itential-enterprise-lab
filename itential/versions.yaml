@@ -1091,6 +1091,26 @@ vault:
     login_token_ttl: 300
     login_token_max_ttl: 600
     wrap_ttl: 10m
+  # ADR 0092: the separate design-lab project (ADR 0091) keeps its per-lab secrets here and reads the platform
+  # credentials the owner sets, under one KV subtree: <kv_mount>/data/<path>/<lab-id>/... (design-lab writes and deletes
+  # them; a lab id is ^[a-z][a-z0-9]{1,7}$, so never `_platform`) and <kv_mount>/data/<platform_path>/{eve,netbox,
+  # itential} (the owner's, read-only to design-lab). The policy is `itential-` prefixed because that is the only kind
+  # the owner's lab-admin login may write (vault-prod-config.yml), so no root token is needed. Each client Mac has its
+  # own AppRole, <approle_prefix><hostname>, its secret IDs and tokens bound to that Mac's address in
+  # topology/ipam.yaml home_lan.mcp_clients; `clients` names which machines get one (the owner enrols each, or none).
+  # The role and secret IDs live in that Mac's Keychain under `keychain_service` (scripts/design-lab-client.sh), which
+  # is design-lab's side of the contract; its token lives only in its process's memory and lasts at most an hour.
+  design_lab:
+    path: design-lab
+    platform_path: design-lab/_platform
+    platform_entries: [eve, netbox, itential]
+    policy: itential-design-lab
+    approle_prefix: design-lab-
+    clients: [mac-mini, laptop, macbook-pro]
+    token_ttl: 3600
+    token_max_ttl: 3600
+    wrap_ttl: 10m
+    keychain_service: design-lab-vault
   # Every AWS secret lives here and nowhere else (owner rule 2026-09-26, ADR 0068 decision 3). None is seeded from
   # .env: each tier's Vault gets its own IAM key (owner decision 2026-09-29), so either can be revoked alone.
   aws:
