@@ -1,9 +1,9 @@
-# 0094 — EVE-NG grows to 168 GB and a 300 GB disk for design-lab
+# 0094 — EVE-NG grows to 168 GB and a 350 GB disk for design-lab
 
 - **Status:** proposed. The disk part can be applied at any time; the RAM part stops every EVE-NG lab and needs the
   owner's go at apply time
 - **Date:** 2026-12-01
-- **Amends:** `docs/resource-budget.md` sections 1-3 and 5 (PID amendment 1.56)
+- **Amends:** `docs/resource-budget.md` sections 1-3 and 5 (PID amendments 1.56 and 1.57)
 - **Related:** ADR 0063 and ADR 0089 (the dev stack's 44 GB, given back), ADR 0084 (the scratch lab's loan from the
   firewall reservation), ADR 0091-0093 (design-lab's range, Vault subtree and EVE-NG account)
 
@@ -34,9 +34,10 @@ design-lab's spec 05 also asks for at least 150 GB free on EVE-NG's disk for nod
 3. **The 13 GB gap stays.** VM RAM minus ceiling is 13 GB (128 - 115 before, 168 - 155 now). design-lab reads EVE-NG's
    total from `/api/status` and subtracts this gap (its `eve_reserved_gb`). `tests/test_eve_capacity.py` holds the gap,
    the shares and design-lab's three planned labs against what runs today.
-4. **VM 300 disk 200 -> 300 GB.** The thin allocation becomes 1,335 of 1,500 GB; usage, not allocation, is what the
-   80 % alert watches. 300 GB leaves at least 150 GB free only while at most about 145 GB is used: the procedure
-   measures that first and stops if it is not so.
+4. **VM 300 disk 200 -> 350 GB** (300 GB until Part A's first measurement, below). The thin allocation becomes
+   1,385 of 1,500 GB; usage, not allocation, is what the 80 % alert watches. 350 GB leaves at least 150 GB available
+   while at most 175 GB is used (ext4 keeps 5 % for root): the procedure measures that first and stops if it is not
+   so.
 5. **Order (PLAN-07):** first the disk, online, with no downtime. Then the RAM, in one owner-approved window: alerts
    silenced, every lab stopped with its own tooling, the VM shut down, resized, started, the labs restarted, verified,
    and the silence lifted. The labs never run while the VM's memory changes. A failed step leaves the VM at its old
@@ -76,24 +77,27 @@ the enterprise lab included: run it only with your go, in a window you choose.**
 
 ### Part A: the disk (online, any time)
 
-1. Measure (read only). Go on only if `/` shows **at most 145 GB used** (otherwise 300 GB leaves less than 150 GB free:
-   stop and change the size in this PR first), and the thin pool's `data_percent` leaves room for 100 GB more
-   allocation under the 80 % alert. Note the disk's key (`scsi0`, `virtio0`, ...), whether `balloon:` is set, and
-   what `findmnt` says `/` is.
+1. Measure (read only). Go on only if `/` shows **at most 175 GB used** (otherwise 350 GB leaves less than 150 GB
+   available: stop and change the size first), and the thin pool's `data_percent` leaves room for 150 GB more usage
+   under the 80 % alert. Note the disk's key, whether `balloon:` is set, and what `findmnt` says `/` is.
 
    ```bash
    ssh root@192.168.68.161 'qm config 300 | grep -E "^(memory|balloon|numa|scsi[0-9]|virtio[0-9]|sata[0-9]|ide[0-9]):"; lvs pve/data -o lv_name,lv_size,data_percent; free -g'
    ssh root@192.168.68.240 'df -BG /; findmnt -no SOURCE,FSTYPE /; lsblk -o NAME,SIZE,TYPE,MOUNTPOINT'
    ```
 
-2. Grow the virtual disk to 300 GB (an absolute size; `<disk>` is the key from step 1):
-   `ssh root@192.168.68.161 qm resize 300 <disk> 300G`
-3. Grow the partition and the file system inside EVE-NG online, by what `findmnt` showed. `growpart` is from
-   cloud-guest-utils; `parted <dev> resizepart <N> 100%` does the same.
-   - A plain partition such as `/dev/sda2` (ext4): `ssh root@192.168.68.240 'growpart /dev/sda 2 && resize2fs /dev/sda2'`.
-   - LVM (`/dev/mapper/ubuntu--vg-ubuntu--lv`):
-     `ssh root@192.168.68.240 'growpart /dev/sda 3 && pvresize /dev/sda3 && lvextend -r -l +100%FREE /dev/ubuntu-vg/ubuntu-lv'`.
-4. Check: `ssh root@192.168.68.240 df -BG /` shows **at least 150 GB available**.
+   **Measured 2026-12-01:** the disk is `virtio0` (`local-lvm:vm-300-disk-0`, 200G) and no `balloon:` is set; the
+   thin pool is 31.46 % used of 1.6 TB, so even 150 GB more usage stays near 41 %; the host has 89 GB available.
+   Inside EVE-NG, `/` is ext4 on LVM (`ubuntu-vg/ubuntu-lv` on `/dev/vda3`, 198G), 195G with **150 GB used** and
+   36 GB available. That is above the 145 GB the planned 300 GB allowed (it would leave about 130 GB available), so
+   the size became 350 GB.
+
+2. Grow the virtual disk to 350 GB (an absolute size, so a repeat changes nothing):
+   `ssh root@192.168.68.161 qm resize 300 virtio0 350G`
+3. Grow the partition, the physical volume and the logical volume with its ext4 file system, online. `growpart` is
+   from cloud-guest-utils; `parted /dev/vda resizepart 3 100%` does the same:
+   `ssh root@192.168.68.240 'growpart /dev/vda 3 && pvresize /dev/vda3 && lvextend -r -l +100%FREE /dev/ubuntu-vg/ubuntu-lv'`
+4. Check: `ssh root@192.168.68.240 df -BG /` shows **at least 150 GB available** (about 175 GB at today's use).
 
 ### Part B: the RAM (every lab stops; your go at apply time)
 
@@ -111,8 +115,8 @@ the enterprise lab included: run it only with your go, in a window you choose.**
    .venv/bin/python eve/build.py status
    ```
 
-4. Shut VM 300 down, set the memory and start it again. If step A1 showed a non-zero `balloon:`, add
-   `--balloon 172032` to the `qm set`, so the minimum rises with the maximum.
+4. Shut VM 300 down, set the memory and start it again. Step A1 showed no `balloon:` line (2026-12-01); if one
+   appears, add `--balloon 172032` to the `qm set`, so the minimum rises with the maximum.
 
    ```bash
    ssh root@192.168.68.161 'qm shutdown 300 --timeout 600 && qm set 300 --memory 172032 && qm config 300 | grep -E "^(memory|balloon):" && qm start 300'

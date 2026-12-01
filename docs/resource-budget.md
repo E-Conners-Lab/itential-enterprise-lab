@@ -21,7 +21,7 @@ disk (VM 110 NetBox and VM 300 EVE-NG).
 
 | VM | Phase | OS / image | vCPU | RAM (GB) | Disk (GB) | Notes |
 |---|---|---|---|---|---|---|
-| 300 `eve-ng` (existing) | - | EVE-NG Pro 6.5 | 24 | 168 | 300 | grown 128 -> 168 GB RAM and 200 -> 300 GB disk for design-lab (ADR 0094, section 3b); internal budget in section 3 |
+| 300 `eve-ng` (existing) | - | EVE-NG Pro 6.5 | 24 | 168 | 350 | grown 128 -> 168 GB RAM and 200 -> 350 GB disk for design-lab (ADR 0094, section 3b); internal budget in section 3 |
 | 110 `netbox` (existing) | 2 | Ubuntu 24.04 | 4 | 8 | 64 | unchanged (assumption 17); gains a `vmbr1` NIC |
 | `oob-gw` | 2 | Ubuntu 24.04 cloud | 1 | 1 | 16 | NAT + forwarding resolver + NTP; 16 GB because clones inherit the template disk |
 | `k3s-01` | 3 | Ubuntu 24.04 cloud | 4 | 12 | 80 | 30 GB OS + 50 GB Longhorn |
@@ -41,8 +41,8 @@ disk (VM 110 NetBox and VM 300 EVE-NG).
 | `redis-03` | 8 | Ubuntu 24.04 cloud | 1 | 2 | 16 | Redis 7.4 + Sentinel |
 | `iag-01` | 8 | Ubuntu 24.04 cloud | 4 | 6 | 60 | Gateway 5 cluster (gateway5, etcd, runner) |
 | `tools-01` | 8 | Ubuntu 24.04 cloud | 4 | 8 | 40 | MCP server, Ollama (in-lab model) |
-| **Total** | | | **79** | **296** | **1,335** | dc01 removed (ADR 0050), Panorama 16 GB (lever 2), the eleven S11 VMs added and VM 205 retired at S11.8 (ADR 0053); `itential-dev` (VM 205) and `clab` (VM 230), added by ADR 0063, deleted 2026-12-01 (ADR 0089): -16 vCPU / 44 GB / 220 GB; EVE-NG grown for design-lab (ADR 0094): +40 GB / +100 GB |
-| Ceiling | | | 108 | 300 | 1,500 | VMs only; the 200 GB `/srv/images` thin LV takes the pool's allocation to 1,655, which only thin provisioning allows: disk is thin, usage decides (section 1) |
+| **Total** | | | **79** | **296** | **1,385** | dc01 removed (ADR 0050), Panorama 16 GB (lever 2), the eleven S11 VMs added and VM 205 retired at S11.8 (ADR 0053); `itential-dev` (VM 205) and `clab` (VM 230), added by ADR 0063, deleted 2026-12-01 (ADR 0089): -16 vCPU / 44 GB / 220 GB; EVE-NG grown for design-lab (ADR 0094): +40 GB / +150 GB |
+| Ceiling | | | 108 | 300 | 1,500 | VMs only; the 200 GB `/srv/images` thin LV takes the pool's allocation to 1,705, which only thin provisioning allows: disk is thin, usage decides (section 1) |
 | **Headroom** | | | **29 vCPU** | **4 GB** | plan; the dev stack's deletion (ADR 0089) gave back the 44 GB its two VMs held, and 40 of them went to EVE-NG for design-lab (ADR 0094). The ceiling stays at the owner-approved 300 GB |
 
 RAM is the binding constraint. The plan sums to **296 GB against the 300 GB ceiling** (256 GB until ADR 0094 grew
@@ -115,8 +115,9 @@ With the firewall track on (`lab.firewalls: true`, the scratch lab deleted: 105 
 needs 147 GB and still fits; the 50 GB fallback does not (161), so design-lab waits or the owner stops something with
 that lab's own tooling. design-lab never stops another lab.
 
-Disk: VM 300's disk grows 200 -> 300 GB so that at least 150 GB stay free for design-lab's node overlays (its V-01;
-discovery recorded 39 GB used on 2026-09-06, today's figure is measured at apply time, ADR 0094).
+Disk: VM 300's disk grows 200 -> 350 GB so that at least 150 GB stay available for design-lab's node overlays (its
+V-01). Discovery recorded 39 GB used on 2026-09-06; ADR 0094's Part A measured 150 GB used on 2026-12-01, which the
+300 GB first planned would have left at about 130 GB available.
 
 ## 4. k3s workload budget (inside the three 4 vCPU / 12 GB nodes)
 
