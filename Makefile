@@ -9,7 +9,7 @@ SHELL := /bin/bash
 # itential and flowai left the list with the dev stack they built since ADR 0063 (ADR 0089); production is platform-ha2.
 PHASES := oob-network platform network-topology observability platform-ha2 config-secrets-code identity ddi containerlab firewall-track
 
-.PHONY: help bootstrap lint test up verify mcp-access mcp-enrol mcp-wrap mcp-revoke mcp-check vault-mcp-tokens vault-mcp-setup platform-ha2-tools vault-dev vault vault-status vault-init vault-unseal vault-config vault-snapshot vault-revoke-root vault-admin-user vault-login vault-logout vault-cutover aws-key deploy-key edge-account edge-account-line knowledge-token knowledge-pull-token knowledge-mcp-secret netops-knowledge discover netbox-enrich tokens agents-push observability-refresh plan-oob plan-platform plan-platform-ha2 \
+.PHONY: help bootstrap lint test up verify mcp-access mcp-enrol mcp-wrap mcp-revoke mcp-check vault-mcp-tokens vault-mcp-setup vault-design-lab design-lab-enrol design-lab-wrap design-lab-revoke design-lab-check platform-ha2-tools vault-dev vault vault-status vault-init vault-unseal vault-config vault-snapshot vault-revoke-root vault-admin-user vault-login vault-logout vault-cutover aws-key deploy-key edge-account edge-account-line knowledge-token knowledge-pull-token knowledge-mcp-secret netops-knowledge discover netbox-enrich tokens agents-push observability-refresh plan-oob plan-platform plan-platform-ha2 \
 	netbox-token-dev clab-dev dev-stack dev-retired phase-itential phase-flowai prod-snapshot copilot-prod $(addprefix phase-,$(PHASES))
 
 help: ## Show targets
@@ -202,6 +202,15 @@ vault-mcp-tokens: ## Production Vault, the MCP server's part only (ADR 0083): cl
 	  cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/vault-prod-config.yml --tags mcp-tokens
 	scripts/vault-prod.sh snapshot
 
+# ADR 0092: the separate design-lab project's Vault access - one policy over lab/design-lab/ (its _platform/ branch
+# read-only) and one AppRole per client Mac, proven from this Mac. Then each Mac the owner chooses is enrolled with
+# design-lab-enrol (on that Mac) or design-lab-wrap + scripts/design-lab-client.sh unwrap (the MCP pattern, ADR 0083).
+vault-design-lab: ## Production Vault, design-lab's part only (ADR 0092): its policy and one AppRole per client Mac, proven from here
+	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
+	$(load_env) if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then export VAULT_TOKEN=$$(tr -d '\n' < $(VAULT_ADMIN_FILE)); fi; \
+	  cd ansible && ansible-playbook -i inventory/netbox.yml playbooks/vault-prod-config.yml --tags design-lab
+	scripts/vault-prod.sh snapshot
+
 vault-mcp-setup: ## Production Vault, ONCE (ADR 0083 amendment 2026-10-31): the MCP part plus a temporary setup role that writes the identity provider, then is removed
 	@if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then scripts/vault-prod.sh renew; fi
 	$(load_env) if [ -z "$${VAULT_TOKEN:-}" ] && [ -s $(VAULT_ADMIN_FILE) ]; then export VAULT_TOKEN=$$(tr -d '\n' < $(VAULT_ADMIN_FILE)); fi; \
@@ -275,6 +284,21 @@ mcp-wrap: ## MCP login, in YOUR terminal: a single-use wrapping token for machin
 mcp-revoke: ## MCP login: destroy every secret ID of machine NAME, which then cannot log in (needs make vault-login)
 	@test -n "$(NAME)" || { echo "usage: make mcp-revoke NAME=<hostname in home_lan.mcp_clients>"; exit 1; }
 	scripts/mcp-client.sh revoke $(NAME)
+
+design-lab-enrol: ## design-lab's Vault login, on machine NAME itself: a new secret ID into this Keychain, older ones destroyed (needs make vault-login)
+	@test -n "$(NAME)" || { echo "usage: make design-lab-enrol NAME=<hostname in vault.design_lab.clients>"; exit 1; }
+	scripts/design-lab-client.sh enrol $(NAME)
+
+design-lab-wrap: ## design-lab's Vault login, in YOUR terminal: a single-use wrapping token for machine NAME; unwrap it there
+	@test -n "$(NAME)" || { echo "usage: make design-lab-wrap NAME=<hostname in vault.design_lab.clients>"; exit 1; }
+	scripts/design-lab-client.sh wrap $(NAME)
+
+design-lab-revoke: ## design-lab's Vault login: destroy every secret ID of machine NAME, which then cannot log in (needs make vault-login)
+	@test -n "$(NAME)" || { echo "usage: make design-lab-revoke NAME=<hostname in vault.design_lab.clients>"; exit 1; }
+	scripts/design-lab-client.sh revoke $(NAME)
+
+design-lab-check: ## design-lab's Vault login from this machine: log in and show its policies, lifetime and paths (never a secret)
+	scripts/design-lab-client.sh check
 
 mcp-check: ## MCP login from this machine: take a token and show its issuer, audience and lifetime (never the token)
 	scripts/mcp-client.sh check
