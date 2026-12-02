@@ -4,6 +4,9 @@
 # State: EVE-NG REST API, NetBox API, the devices themselves over SSH/eAPI/XML-API via oob-gw.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+# The repo's own Python first on PATH, so every python3 below has PyYAML (2026-12-02: the Mac Mini's python3 had
+# none, and test-04 failed four checks and read lab.firewalls as true)
+[ -x .venv/bin/python3 ] || { echo "missing .venv/bin/python3: make bootstrap"; exit 1; }; PATH="$PWD/.venv/bin:$PATH"
 [ -f .env ] || { echo "missing .env"; exit 1; }
 set -a; . ./.env; set +a
 : "${EVE_HOST:?}" "${EVE_USERNAME:?}" "${EVE_PASSWORD:?}" "${NETBOX_URL:?}" "${NETBOX_TOKEN:?}" "${AUTOMATION_PASSWORD:?}"
@@ -11,7 +14,7 @@ LAB=${EVE_LAB:-/enterprise.unl}
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new"
 ts=$(date -u +%Y%m%dT%H%M%SZ)
 fail=0; pass=0; deferred=0
-FIREWALLS=$(python3 -c "import yaml;print(str(yaml.safe_load(open('topology/enterprise.yaml'))['lab'].get('firewalls', True)).lower())" 2>/dev/null || echo true)
+FIREWALLS=$(python3 -c "import yaml;print(str(yaml.safe_load(open('topology/enterprise.yaml'))['lab'].get('firewalls', True)).lower())") || { echo "cannot read lab.firewalls from topology/enterprise.yaml"; exit 1; }
 defer(){ echo "DEFER $1 (lab.firewalls=false: firewalls not built yet)"; deferred=$((deferred+1)); }
 ok()   { echo "PASS  $1"; pass=$((pass+1)); }
 bad()  { echo "FAIL  $1"; fail=$((fail+1)); }
@@ -88,6 +91,29 @@ for n, v in t["nodes"].items():
   echo "hostname and NTP server as rendered on every C8000v and vEOS"
 }
 check "S3.2b every C8000v and vEOS runs the hostname and NTP server of its rendered startup config (issue #18)" c2b
+
+# --- S3.2c every router that carries IPsec runs with its licence level (the crypto feature set) ----------------------
+# The 17.13.01a image can boot with an empty licence level, which hides every crypto command: the IPsec lines do not
+# take effect and the tunnels run as plain GRE (runbook 04). After the EVE-NG restart of 2026-12-02 (ADR 0094 Part B)
+# dc1-wan01, dc1-wan02 and br2-wan01 came back that way, br1-wan01 did not, and its tunnels stayed down while S3.4 said
+# only "tunnels=0/2". The routers are the C8000v whose rendered config has `tunnel protection` (isp-core01 has none).
+c2c() {
+  local empty="" unreachable="" dev=".venv/bin/python verify/devcmd.py" n_name n_ip got
+  while read -r n_name n_ip; do
+    got=$($dev "$n_ip" "show version | include License Level" 2>&1) || { unreachable="$unreachable $n_name"; continue; }
+    echo "$got" | tr -d '\r' | grep -q "^License Level: network-advantage" || empty="$empty $n_name"
+  done < <(python3 -c '
+import yaml
+t = yaml.safe_load(open("topology/enterprise.yaml"))
+for n, v in t["nodes"].items():
+    if v["platform"] == "c8000v" and "tunnel protection" in open(f"topology/generated/configs/{n}.cfg").read():
+        print(n, v["mgmt_ip"])')
+  [ -z "$unreachable" ] || echo "no answer:$unreachable"
+  [ -z "$empty" ] || echo "licence level empty (IPsec is off):$empty; fix: .venv/bin/python eve/build.py push-configs --only$empty (runbook 04)"
+  [ -z "$empty$unreachable" ] || return 1
+  echo "licence level network-advantage on every router that carries IPsec"
+}
+check "S3.2c every router that carries IPsec runs with its licence level network-advantage (the crypto feature set, runbook 04)" c2c
 
 # --- S3.3 NetBox devices/interfaces/cables/IPs equal the YAML; cable count equals EVE links ----
 c3() {
