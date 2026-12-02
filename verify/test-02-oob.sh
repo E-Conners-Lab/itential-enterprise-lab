@@ -5,6 +5,9 @@
 # two of: the Proxmox API, the EVE-NG API/SSH, the guest itself. Exit 1 if any check fails.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+# The repo's own Python first on PATH, so every python3 below has PyYAML (2026-12-02: the Mac Mini's python3 had
+# none, and test-04 failed four checks and read lab.firewalls as true)
+[ -x .venv/bin/python3 ] || { echo "missing .venv/bin/python3: make bootstrap"; exit 1; }; PATH="$PWD/.venv/bin:$PATH"
 [ -f .env ] || { echo "missing .env"; exit 1; }
 set -a; . ./.env; set +a
 : "${NETBOX_URL:?}" "${NETBOX_TOKEN:?}" "${EVE_HOST:?}" "${EVE_USERNAME:?}" "${EVE_PASSWORD:?}" "${PROXMOX_VE_ENDPOINT:?}"

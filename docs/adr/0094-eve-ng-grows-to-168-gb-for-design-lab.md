@@ -134,6 +134,11 @@ the enterprise lab included: run it only with your go, in a window you choose.**
    ```
 
    The C8000v routers take about 15 minutes to answer.
+
+   S3.2c checks that every router that carries IPsec came back with its licence level. When this part was applied
+   (2026-12-02), dc1-wan01, dc1-wan02 and br2-wan01 came back with an empty level (runbook 04), and br1-wan01's
+   tunnels stayed down until `.venv/bin/python eve/build.py push-configs --only dc1-wan01 dc1-wan02 br2-wan01`
+   re-pushed them. Run test-04 with the repo's `.venv` first on PATH (the script now does that itself).
 7. Expire the silence. E10 (`qm config` against `docs/resource-budget.md`) now matches.
 
 Rollback, in the same kind of window: steps B2 to B7 with `--memory 131072`.

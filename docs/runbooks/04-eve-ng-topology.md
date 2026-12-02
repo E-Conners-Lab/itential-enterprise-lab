@@ -162,6 +162,12 @@ active on first boot; `push-configs` checks it once a router answers on manageme
 only a router still showing an empty level. Throughput stays at the unlicensed 20 Mbps, which is plenty
 here.
 
+A router can also come back from a restart of EVE-NG with an empty level: on 2026-12-02, after ADR 0094's RAM
+resize, dc1-wan01, dc1-wan02 and br2-wan01 did. Their tunnels then run as plain GRE, which works between them, while
+a licensed peer's IPsec gets no answer (br1-wan01's tunnels stayed down). `verify/test-04-topology.sh` S3.2c names
+every router that carries IPsec and has an empty level; `.venv/bin/python eve/build.py push-configs --only <routers>`
+re-pushes them and saves and reloads any whose level stays empty. Run test-04 after every EVE-NG restart.
+
 **IOS XE rejects a route you are sure is valid.** Two specific ones: `ip route vrf MGMT 0.0.0.0/0` is
 rejected — the mask form is required — and a BGP `address-family ipv4 vrf` needs an `rd` on the VRF first.
 
